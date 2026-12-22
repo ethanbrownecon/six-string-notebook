@@ -1,0 +1,158 @@
+<p align="center">
+  <img src="docs/banner.png" alt="Six String Notebook: learn songs, write songs, practice in between" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://ethanbrownecon.github.io/six-string-notebook/"><b>Open the app</b></a> ·
+  <a href="#install-it-as-an-app">Install it</a> ·
+  <a href="#a-quick-tour">Tour</a> ·
+  <a href="#run-it-on-your-own-computer">Run it locally</a>
+</p>
+
+**Six String Notebook** is a free guitar notebook that runs in your browser. Keep the chords, strumming, lyrics and tabs for every song you're learning, sketch out the songs you're writing, and practice scales, chord changes and theory in the same place. Every chord you click plays out loud.
+
+There's no account and nothing to sign up for. Your songs are saved on your own device.
+
+![Home screen](docs/screenshots/home.png)
+
+## What you can do
+
+**Songs**
+- **Song library and My songs.** The library comes with 10 songs, one from each of 10 genres, so you can start playing right away. Add any song by any artist to the library, and keep your own songwriting in **My songs**.
+- **Chords you can hear.** Chord diagrams with fret numbers. Click any chord to hear it. Draw your own shape and the app suggests a name for it.
+- **Strumming the way you'd write it.** Type `D DU UDU`, see it as arrows, and play it back with a click track.
+- **Sections and lyrics.** Write chords with `|` between bars, or put them in the lyrics like `[G]Here comes the [C]sun`. The sheet shows the chords above the words.
+- **Play a section.** Hear a section's chords with its strum pattern at the song's tempo.
+- **Transpose.** Move a song to any key, with a capo hint for playing it with the original shapes.
+- **Everything else a song needs.** Tempo player with tap tempo, time signature, tuning, capo and key, an acoustic or electric tone setup, and separate tracks (lead, rhythm, solo) with tab.
+- **Listen & Learn.** Spotify and YouTube players right on the song page, plus one-click searches for lessons and chord charts.
+
+**Practice**
+- **Scales.** Ten scales on the full fretboard or one box at a time, with playback at the speed you pick.
+- **Warm-ups.** Finger exercises with tab and a play-along, plus a chord-change drill that shows the *next* chord so you're always ready for it.
+- **Theory.** Find every place a note lives on the neck, see the tones that make up any chord, explore the circle of fifths, and hear each interval next to a song that starts with it.
+- **Tunings and a tuner.** Fourteen tunings you can hear string by string, the songs that use each one, and a built-in tuner that uses your microphone.
+
+**Your data**
+- Saves automatically as you type.
+- Back up to a file and restore it, on this computer or another one.
+- Works offline once it's loaded, and installs like an app.
+
+## A quick tour
+
+The app opens with a short tour the first time. Here's the same tour with pictures.
+
+### 1. Add a song
+
+Click **+ Add song** in the sidebar. Leave it on **Song library** for a song by another artist, or pick **My own song** for one you're writing. The song opens in **Edit**.
+
+### 2. Fill in the info
+
+The yellow **INFO** note at the top holds the tempo (press play to hear it, or tap along), the time signature, the tuning and the capo. With a capo on, the app tells you which key you're actually sounding in.
+
+### 3. Chords and strumming
+
+Type your sections in the **Song** box: `G | D | Em | C`. Every chord you use shows up as a diagram. Click one to hear it, or click the diagram to draw your own fingering. Write a strum pattern like `D DU UDU` and pick it for each section.
+
+![Editing a song](docs/screenshots/edit.png)
+
+### 4. Play it from the sheet
+
+Switch to **Sheet** for a clean page to play from. **▶ Play** on a section strums its chords at the song's tempo. **Transpose** in the toolbar moves the whole song to another key without changing what you saved, and **Save in this key** keeps it.
+
+![A song sheet](docs/screenshots/sheet-song.png)
+
+### 5. Practice
+
+**Scales** shows any scale across the neck or in boxes, and plays exactly what's on screen.
+
+![Scales](docs/screenshots/scales.png)
+
+**Warm-ups** has finger exercises and the chord-change drill. Pick 2–4 chords or a whole chord bank, set the tempo, and press Start.
+
+![Warm-ups](docs/screenshots/warmups.png)
+
+**Theory** has three tools: the fretboard explorer (find a note, chord tones, or every note), the circle of fifths, and intervals you can hear.
+
+![Theory: chord tones on the fretboard](docs/screenshots/theory.png)
+
+![Theory: circle of fifths and intervals](docs/screenshots/circle.png)
+
+**Tunings** plays each tuning string by string and lists the songs that use it. The tuner listens through your microphone; nothing is recorded or sent anywhere.
+
+![Tunings and tuner](docs/screenshots/tunings.png)
+
+### 6. Keep your songs safe
+
+Open **⚙ Settings** at the bottom of the sidebar to download a backup, restore one, set the volume, or install the app.
+
+![Settings](docs/screenshots/settings.png)
+
+## Install it as an app
+
+Open the app, then:
+
+| Where | How |
+| --- | --- |
+| Chrome or Edge (Mac, Windows, Linux, Chromebook) | Click the install icon at the right of the address bar, or use **Settings → Install** in the app. |
+| Safari on Mac | **File → Add to Dock**. |
+| iPhone or iPad | Tap **Share → Add to Home Screen**. |
+| Android | Tap the menu, then **Install app** or **Add to Home screen**. |
+
+The installed app opens in its own window and works offline.
+
+## Run it on your own computer
+
+You don't need to install anything except Python, which most Macs already have.
+
+1. Click **Code → Download ZIP** on this page and unzip it, or clone it: `git clone https://github.com/ethanbrownecon/six-string-notebook.git`
+2. Start it:
+   - **Mac:** double-click `start.command`. If macOS blocks it the first time, right-click it and choose **Open**.
+   - **Windows:** double-click `start.bat`.
+   - **Anything else:** run `python3 -m http.server 8765` in the folder and open <http://localhost:8765>.
+
+You can also just open `index.html` in a browser. Everything works except YouTube videos, which only play when the page is served over `http://`.
+
+## Where your songs are saved
+
+Your songs, chords and settings live in your browser's local storage on your device. Nothing is uploaded, and there's no tracking or analytics.
+
+Each browser keeps its own copy, so songs you add in Chrome won't show up in Safari. Use **Settings → Download backup** to keep a copy or to move your songs somewhere else, and **Restore from file** to load them back. The app also asks the browser to protect its storage from automatic clean-up.
+
+## About the Song library
+
+The 10 preset songs are a starting point, not transcriptions. Their chord charts are simplified so you can play along, and they don't include lyrics or note-for-note tabs. Each song links to the official recording on Spotify and to a free lesson on YouTube by its creator. You can edit or delete any of them, and **Settings** can add back any you delete.
+
+| Genre | Song |
+| --- | --- |
+| Classic Rock | Sweet Home Alabama, Lynyrd Skynyrd |
+| Britpop | Wonderwall, Oasis |
+| Country | Jolene, Dolly Parton |
+| Alternative Rock | Zombie, The Cranberries |
+| Reggae | Three Little Birds, Bob Marley & The Wailers |
+| Blues | The Thrill Is Gone, B.B. King |
+| Soul | Stand By Me, Ben E. King |
+| Folk | Hallelujah, Leonard Cohen |
+| Pop | I'm Yours, Jason Mraz |
+| Punk | Blitzkrieg Bop, Ramones |
+
+## How it's built
+
+Plain HTML, CSS and JavaScript, with no framework, no build step and no dependencies. Sound is made live with the Web Audio API: a plucked-string model for chords and notes, and a click for the metronome. The tuner uses the YIN pitch-detection method. Fonts come from Google Fonts: Permanent Marker, Caveat, Kalam and Special Elite.
+
+| File | What it holds |
+| --- | --- |
+| `index.html` | The page shell and sidebar |
+| `app.js` | The app: songs, views, audio, practice tools, settings |
+| `chords.js` | Chord shapes, chord naming and transposing |
+| `starter-songs.js` | The 10 Song library presets |
+| `styles.css` | The notebook look |
+| `sw.js`, `manifest.webmanifest` | Offline support and app install |
+
+## Contributing
+
+Ideas, bug reports and pull requests are welcome. Open an issue to say what you'd like to see. To work on the code, run it locally as described above and edit the files directly; there's nothing to compile.
+
+## License
+
+[MIT](LICENSE). Free to use, change and share.

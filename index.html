@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Six String Notebook</title>
+  <meta name="description" content="A guitar notebook for the songs you learn and the songs you write: chords, strumming, lyrics, tabs, scales, theory and a tuner.">
+  <meta name="theme-color" content="#232327">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/logo.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Six String">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Kalam:wght@400;700&family=Permanent+Marker&family=Special+Elite&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <button id="brand" class="brand" type="button" title="Go to Home"><img src="icons/logo.svg" alt="" class="brand-logo"><span>Six String Notebook</span></button>
+      <nav id="tabs" class="tabs" aria-label="Sections">
+        <button type="button" data-tab="home">Home</button>
+        <button type="button" data-tab="songs">Songs</button>
+        <button type="button" data-tab="chords">Chord Book</button>
+        <button type="button" data-tab="progressions">Progressions</button>
+        <button type="button" data-tab="tunings">Tunings</button>
+        <button type="button" data-tab="scales">Scales</button>
+        <button type="button" data-tab="warmups">Warm-ups</button>
+        <button type="button" data-tab="theory">Theory</button>
+        <button type="button" data-tab="tone">Tone</button>
+      </nav>
+      <input id="search" type="search" placeholder="Search title, artist, genre…" aria-label="Search songs">
+      <div class="filters">
+        <select id="filter-artist" aria-label="Filter by artist"></select>
+        <select id="filter-genre" aria-label="Filter by genre"></select>
+        <select id="filter-guitar" aria-label="Filter by guitar">
+          <option value="">All guitars</option>
+          <option value="acoustic">Acoustic</option>
+          <option value="electric">Electric</option>
+        </select>
+      </div>
+      <button id="new-song" class="btn primary" type="button">+ Add song</button>
+      <div id="song-count" class="song-count"></div>
+      <ul id="song-list" class="song-list"></ul>
+      <div class="sidebar-foot">
+        <button id="settings-btn" class="btn dark" type="button">⚙ Settings</button>
+        <input id="restore-file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </aside>
+    <main id="main"></main>
+  </div>
+  <div id="modal-root"></div>
+  <datalist id="section-names"></datalist>
+  <datalist id="key-names"></datalist>
+  <datalist id="tuning-names"></datalist>
+  <script src="chords.js"></script>
+  <script src="starter-songs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4265 @@
+/* Six String Notebook — app state, UI, and strum playback. Data lives in localStorage. */
+(function () {
+  'use strict';
+
+  const STORE_KEY = 'songtracker.v1';
+  const PREFS_KEY = 'songtracker.prefs';
+  const SECTION_NAMES = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Bridge', 'Solo', 'Interlude', 'Breakdown', 'Outro'];
+  const TIME_SIGS = ['4/4', '3/4', '2/4', '6/8', '12/8', '5/4', '7/8'];
+  const GENRES = ['Alternative Rock', 'Bluegrass', 'Blues', 'Britpop', 'Classic Rock', 'Country', 'Emo', 'Folk', 'Funk', 'Gospel', 'Grunge', 'Indie', 'Jazz', 'Latin', 'Metal', 'Pop', 'Punk', 'R&B', 'Reggae', 'Rock', 'Singer-Songwriter', 'Soul'];
+  const KEY_NAMES = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
+  const STRING_NAMES = ['E', 'A', 'D', 'G', 'B', 'e'];
+  const SYMBOL = { D: '↓', U: '↑', x: '✕', '': '' };
+
+  const LIBRARY_KEY = 'songtracker.library';
+  const SERVER_URL = 'http://localhost:8765/';
+  const APP_VERSION = '1.0.0';
+  const APP_NAME = 'Six String Notebook';
+  const REPO_URL = 'https://github.com/ethanbrownecon/six-string-notebook';
+  const TAB_TITLES = { home: 'Home', songs: 'Songs', chords: 'Chord Book', progressions: 'Progressions', tunings: 'Tunings', scales: 'Scales', warmups: 'Warm-ups', theory: 'Theory', tone: 'Tone', settings: 'Settings' };
+
+  let songs = [];
+  let currentId = null;
+  let view = 'sheet'; // songs open as the song sheet; Edit is one click away
+  let tab = 'home';
+  let focusTuning = null;
+  let library = { chords: [], progressions: [], tunings: [], genres: [] };
+  const prefs = { metronome: true, hubBpm: 100 };
+
+  // ---------- helpers ----------
+  const $ = (s) => document.querySelector(s);
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const str = (v) => (v == null ? '' : String(v));
+  const num = (v, d) => {
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? n : d;
+  };
+  const current = () => songs.find((s) => s.id === currentId);
+
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    let deferredValue;
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'html') el.innerHTML = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === 'value' && tag === 'select') deferredValue = v;
+      else if (v === true) el.setAttribute(k, '');
+      else if (k in el && k !== 'list') el[k] = v;
+      else el.setAttribute(k, v);
+    }
+    for (const c of kids.flat(Infinity)) {
+      if (c == null || c === false) continue;
+      el.append(c.nodeType ? c : document.createTextNode(String(c)));
+    }
+    if (deferredValue !== undefined) el.value = deferredValue;
+    return el;
+  }
+
+  // ---------- data ----------
+  function normalizeSong(r) {
+    r = r || {};
+    const s = {
+      id: r.id || uid(),
+      title: str(r.title),
+      artist: str(r.artist),
+      // 'library' (a song by an artist) or 'mine' (the user's own song). Older saves
+      // have no kind: a blank or "you"/"me" artist means the user's own song.
+      kind: r.kind === 'mine' || r.kind === 'library' ? r.kind : (/^(|me|you|myself)$/i.test(str(r.artist).trim()) ? 'mine' : 'library'),
+      genre: str(r.genre),
+      key: str(r.key),
+      capo: num(r.capo, 0),
+      bpm: num(r.bpm, 90),
+      timeSig: TIME_SIGS.includes(r.timeSig) ? r.timeSig : '4/4',
+      tuning: r.tuning == null ? 'Standard' : str(r.tuning),
+      instrument: ['acoustic', 'electric', 'both'].includes(r.instrument) ? r.instrument : 'acoustic',
+      notes: str(r.notes),
+      chords: {},
+      patterns: [],
+      sections: [],
+      links: [],
+      tones: [],
+      tracks: (r.tracks || []).filter(Boolean).map(normalizeTrack),
+      updated: num(r.updated, Date.now()),
+    };
+    for (const t of r.tones || []) s.tones.push(normalizeTone(t, s.instrument === 'electric' ? 'electric' : 'acoustic'));
+    for (const l of r.links || []) {
+      if (l && typeof l.url === 'string') s.links.push({ id: l.id || uid(), url: l.url, label: str(l.label) });
+    }
+    if (r.chords && typeof r.chords === 'object') {
+      for (const [name, v] of Object.entries(r.chords)) {
+        if (!v || !Array.isArray(v.frets) || v.frets.length !== 6) continue;
+        s.chords[name] = {
+          frets: cleanFrets(v.frets),
+          baseFret: Math.max(1, Math.min(24, num(v.baseFret, 1))),
+          roots: Array.isArray(v.roots) ? v.roots.filter((i) => i >= 0 && i < 6) : undefined,
+        };
+      }
+    }
+    for (const p of r.patterns || []) {
+      s.patterns.push({
+        id: p.id || uid(),
+        name: str(p.name),
+        // Older saves stored a slot array; turn it into the typed form.
+        text: typeof p.text === 'string' ? p.text
+          : Array.isArray(p.slots) ? p.slots.map((v) => (v === 'x' ? 'X' : v || ' ')).join('').trimEnd() : '',
+      });
+    }
+    for (const x of r.sections || []) {
+      s.sections.push({
+        id: x.id || uid(),
+        name: str(x.name),
+        progression: str(x.progression),
+        patternId: str(x.patternId),
+        toneId: str(x.toneId),
+        repeat: Math.max(1, num(x.repeat, 1)),
+        lyrics: str(x.lyrics),
+      });
+    }
+    return s;
+  }
+
+  function cleanFrets(list) {
+    return list.map((f) => {
+      const n = parseInt(f, 10);
+      return Number.isFinite(n) ? Math.max(-1, Math.min(24, n)) : -1;
+    });
+  }
+
+  function normalizeLibrary(d) {
+    d = d || {};
+    return {
+      chords: (d.chords || [])
+        .filter((c) => c && Array.isArray(c.frets) && c.frets.length === 6)
+        .map((c) => ({
+          id: c.id || uid(), name: str(c.name), frets: cleanFrets(c.frets),
+          baseFret: Math.max(1, Math.min(24, num(c.baseFret, 1))),
+          roots: Array.isArray(c.roots) ? c.roots.filter((i) => i >= 0 && i < 6) : undefined,
+        })),
+      progressions: (d.progressions || []).filter(Boolean)
+        .map((p) => ({ id: p.id || uid(), name: str(p.name), text: str(p.text), key: str(p.key), notes: str(p.notes) })),
+      tunings: (d.tunings || [])
+        .filter((t) => t && Array.isArray(t.notes) && t.notes.length === 6)
+        .map((t) => ({ id: t.id || uid(), name: str(t.name), notes: t.notes.map((n) => (((parseInt(n, 10) || 0) % 12) + 12) % 12) })),
+      // Genres the user added on top of the built-in GENRES list.
+      genres: (d.genres || []).map(str).map((g) => g.trim()).filter(Boolean),
+    };
+  }
+
+  function mergeById(list, incoming) {
+    for (const item of incoming) {
+      const i = list.findIndex((x) => x.id === item.id);
+      if (i >= 0) list[i] = item;
+      else list.push(item);
+    }
+  }
+
+  function saveLibrary() {
+    try {
+      localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
+      flashSaved();
+    } catch (e) {
+      toast('Could not save: ' + e.message);
+    }
+  }
+
+  const STARTER_PROGRESSIONS = [
+    { id: 'prog-pop', name: 'Pop / "four chord"', text: 'G | D | Em | C', key: 'G', notes: 'I – V – vi – IV. Countless songs.' },
+    { id: 'prog-50s', name: '50s / doo-wop', text: 'C | Am | F | G', key: 'C', notes: 'I – vi – IV – V.' },
+    { id: 'prog-145', name: 'Three-chord rock', text: 'A | D | E | D', key: 'A', notes: 'I – IV – V. The backbone of rock and roll.' },
+    { id: 'prog-mixo', name: 'Mixolydian rock', text: 'D | C | G | G', key: 'D', notes: 'I – bVII – IV. Southern rock staple.' },
+    { id: 'prog-154', name: 'I – V – IV', text: 'D | A | G | D', key: 'D', notes: '' },
+    { id: 'prog-251', name: 'Jazz ii – V – I', text: 'Dm7 | G7 | Cmaj7 | Cmaj7', key: 'C', notes: '' },
+    { id: 'prog-andalusian', name: 'Andalusian cadence', text: 'Am | G | F | E', key: 'Am', notes: 'Walks down to the V. Flamenco feel.' },
+    { id: 'prog-blues', name: '12-bar blues', text: 'A7 | A7 | A7 | A7\nD7 | D7 | A7 | A7\nE7 | D7 | A7 | E7', key: 'A', notes: '' },
+  ];
+
+  let loadProblem = '';
+
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (d && Array.isArray(d.songs)) {
+        // Starter songs saved before guitar type and tones existed pick those up here.
+        for (const raw of d.songs) {
+          const starter = typeof STARTER_SONGS !== 'undefined' && raw && STARTER_SONGS.find((x) => x.id === raw.id);
+          if (!starter) continue;
+          if (!raw.instrument && starter.instrument) raw.instrument = starter.instrument;
+          if ((!raw.links || !raw.links.length) && starter.links) raw.links = JSON.parse(JSON.stringify(starter.links));
+          if (typeof REPLACED_LINKS !== 'undefined') for (const l of raw.links || []) if (l && REPLACED_LINKS[l.url]) l.url = REPLACED_LINKS[l.url];
+          if (!raw.tones && starter.tones) {
+            raw.tones = JSON.parse(JSON.stringify(starter.tones));
+            for (const sec of raw.sections || []) {
+              const match = (starter.sections || []).find((x) => x.name === sec.name);
+              if (match && match.toneId && !sec.toneId) sec.toneId = match.toneId;
+            }
+          }
+        }
+        // Retired starter songs leave the Song library. One the user added links,
+        // tracks or tones to is kept (under a new id) instead of being deleted.
+        const retired = typeof RETIRED_STARTERS !== 'undefined' ? RETIRED_STARTERS : [];
+        d.songs = d.songs.filter((raw) => {
+          if (!raw || !retired.includes(raw.id)) return true;
+          const touched = (raw.links && raw.links.length) || (raw.tracks && raw.tracks.length);
+          if (!touched) return false;
+          raw.id = 'mine-' + raw.id.slice('starter-'.length);
+          if (d.currentId === 'starter-' + raw.id.slice(5)) d.currentId = raw.id;
+          return true;
+        });
+        // The old built-in example song is not part of the Song library: keep it as the user's.
+        for (const raw of d.songs) {
+          if (raw && raw.id === 'starter-example') {
+            raw.id = 'mine-example';
+            if (d.currentId === 'starter-example') d.currentId = raw.id;
+          }
+        }
+        songs = d.songs.map(normalizeSong);
+        currentId = d.currentId;
+      }
+    } catch (e) {
+      console.error('Could not read saved songs', e);
+      // Keep the unreadable data so the next save does not destroy it.
+      try {
+        const raw = localStorage.getItem(STORE_KEY);
+        if (raw) localStorage.setItem(STORE_KEY + '.unreadable-' + Date.now(), raw);
+      } catch (e2) { /* storage full or blocked */ }
+      loadProblem = 'Your saved songs could not be read. A copy was kept in storage, and the app started fresh.';
+    }
+    try {
+      Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
+    } catch (e) { /* ignore */ }
+    try {
+      library = normalizeLibrary(JSON.parse(localStorage.getItem(LIBRARY_KEY) || 'null'));
+    } catch (e) {
+      console.error('Could not read library', e);
+    }
+    if (!prefs.librarySeeded) {
+      mergeById(library.progressions, normalizeLibrary({ progressions: STARTER_PROGRESSIONS }).progressions);
+      prefs.librarySeeded = true;
+      savePrefs();
+      localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
+    }
+    const firstRun = !songs.length;
+    seedStarterSongs();
+    if ((!current() || firstRun) && songs.length) currentId = songs[0].id;
+  }
+
+  /** Adds each starter song once. A deleted starter song does not come back. */
+  function seedStarterSongs() {
+    if (typeof STARTER_SONGS === 'undefined') return;
+    const seeded = Array.isArray(prefs.seeded) ? prefs.seeded : [];
+    let added = false;
+    for (const raw of STARTER_SONGS) {
+      if (seeded.includes(raw.id)) continue;
+      if (!songs.some((s) => s.id === raw.id)) {
+        songs.push(normalizeSong(JSON.parse(JSON.stringify(raw))));
+        added = true;
+      }
+      seeded.push(raw.id);
+    }
+    prefs.seeded = seeded;
+    savePrefs();
+    if (added) localStorage.setItem(STORE_KEY, JSON.stringify({ songs, currentId }));
+  }
+
+  let savedTimer;
+  function flashSaved() {
+    const el = $('#save-status');
+    if (!el) return;
+    el.textContent = 'Saved';
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => (el.textContent = ''), 1200);
+  }
+
+  function persist() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({ songs, currentId }));
+      flashSaved();
+    } catch (e) {
+      toast('Could not save: ' + e.message);
+    }
+  }
+
+  function save() {
+    const s = current();
+    if (s) s.updated = Date.now();
+    persist();
+  }
+
+  function savePrefs() {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  }
+
+  // ---------- strum patterns ----------
+  // A pattern is typed text: D = down, U = up, X = mute/chuck, space or - = skip.
+  // Each character is one eighth note when played back.
+  function parseStrum(text) {
+    const out = [];
+    for (const ch of text || '') {
+      const c = ch.toUpperCase();
+      if (c === 'D' || c === 'U') out.push(c);
+      else if (c === 'X') out.push('x');
+      else if (c === ' ' || c === '-' || c === '.' || c === '_') out.push('');
+    }
+    return out;
+  }
+
+  // ---------- audio ----------
+  const audio = { ctx: null, noise: null, master: null };
+  const volumeLevel = () => Math.max(0, Math.min(1, num(prefs.volume, 0.9)));
+  const player = { timer: null, raf: null, songId: null, patternId: null, next: 0, step: 0, queue: [] };
+
+  function ac() {
+    if (!audio.ctx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audio.ctx = new Ctx();
+      // Every sound goes through one master gain, set by the volume in Settings.
+      audio.master = audio.ctx.createGain();
+      audio.master.gain.value = volumeLevel();
+      audio.master.connect(audio.ctx.destination);
+      const len = audio.ctx.sampleRate;
+      const buf = audio.ctx.createBuffer(1, len, audio.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      audio.noise = buf;
+    }
+    return audio.ctx;
+  }
+
+  function strumSound(type, t) {
+    if (!type) return;
+    const ctx = ac();
+    const src = ctx.createBufferSource();
+    src.buffer = audio.noise;
+    const f = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    let peak, decay, attack;
+    if (type === 'D') {
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(2800, t);
+      f.frequency.exponentialRampToValueAtTime(450, t + 0.25);
+      peak = 0.55; decay = 0.28; attack = 0.014;
+    } else if (type === 'U') {
+      f.type = 'bandpass';
+      f.frequency.value = 3200;
+      f.Q.value = 0.8;
+      peak = 0.32; decay = 0.15; attack = 0.008;
+    } else {
+      f.type = 'highpass';
+      f.frequency.value = 1600;
+      peak = 0.45; decay = 0.045; attack = 0.002;
+    }
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+    src.connect(f).connect(g).connect(audio.master);
+    src.start(t);
+    src.stop(t + decay + 0.02);
+  }
+
+  function clickSound(t, accent) {
+    const ctx = ac();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.value = accent ? 1600 : 1100;
+    g.gain.setValueAtTime(0.12, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+    o.connect(g).connect(audio.master);
+    o.start(t);
+    o.stop(t + 0.04);
+  }
+
+  // ---------- chord sound ----------
+  // Plucked strings made with Karplus-Strong synthesis: a short burst of noise is fed
+  // through a delay line one string-period long and averaged each pass, which rings
+  // and fades like a guitar string. No recordings needed.
+  const STANDARD_MIDI = [40, 45, 50, 55, 59, 64]; // E2 A2 D3 G3 B3 E4
+  const pluckCache = new Map();
+
+  function pluckBuffer(midi) {
+    if (pluckCache.has(midi)) return pluckCache.get(midi);
+    const ctx = ac();
+    const sr = ctx.sampleRate;
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const n = Math.max(2, Math.round(sr / freq));
+    const len = Math.floor(sr * 3);
+    const buf = ctx.createBuffer(1, len, sr);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    for (let i = 1; i < n; i++) d[i] = 0.55 * d[i] + 0.45 * d[i - 1]; // soften the pick attack
+    const decay = 0.9965 - Math.max(0, midi - 55) * 0.00012; // high notes fade a bit sooner
+    for (let i = n; i < len; i++) d[i] = decay * 0.5 * (d[i - n] + (i - n - 1 >= 0 ? d[i - n - 1] : 0));
+    const fade = Math.floor(sr * 0.15);
+    for (let i = 0; i < fade; i++) d[len - 1 - i] *= i / fade;
+    pluckCache.set(midi, buf);
+    return buf;
+  }
+
+  /** Pitch of an open string: the note of that pitch class nearest to standard tuning. */
+  function openMidi(i, pc) {
+    const base = STANDARD_MIDI[i];
+    let m = base + ((pc - (base % 12) + 12) % 12);
+    if (m - base > 5) m -= 12;
+    return m;
+  }
+
+  /** Strums a fingering low string to high. */
+  function playFrets(frets, tuning = STANDARD_TUNING, capo = 0) {
+    const ctx = ac();
+    ctx.resume();
+    const out = ctx.createGain();
+    out.gain.value = 0.3;
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 4200;
+    out.connect(tone).connect(audio.master);
+    const t0 = ctx.currentTime + 0.03;
+    let k = 0;
+    frets.forEach((f, i) => {
+      if (f < 0) return;
+      const src = ctx.createBufferSource();
+      src.buffer = pluckBuffer(openMidi(i, tuning[i]) + capo + f);
+      src.connect(out);
+      src.start(t0 + k * 0.03);
+      k++;
+    });
+  }
+
+  const songSoundTuning = (song) => parseTuning(song.tuning) || STANDARD_TUNING;
+
+  /** Plays a chord by name: the song's drawing first, then the Chord Book, then a built-in shape. */
+  function playChordName(song, name) {
+    let frets = null;
+    if (song) {
+      const sh = shapeFor(song, name);
+      if (sh) frets = sh.frets;
+    }
+    if (!frets) {
+      const can = canonicalChord(name);
+      const mine = library.chords.find((c) => canonicalChord(c.name) === can);
+      frets = mine ? mine.frets : lookupShape(name);
+    }
+    if (!frets) {
+      toast(`No shape for ${name} yet. Draw it in the chord box.`);
+      return;
+    }
+    playFrets(frets, song ? songSoundTuning(song) : STANDARD_TUNING, song ? song.capo || 0 : 0);
+  }
+
+  function playButton(onPlay, title = 'Hear it') {
+    return h('button', {
+      class: 'chord-play', type: 'button', title, 'aria-label': title,
+      onclick: (e) => { e.stopPropagation(); onPlay(e.currentTarget); },
+      html: '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/></svg>',
+    });
+  }
+
+  function tick() {
+    const song = songs.find((s) => s.id === player.songId);
+    const p = song && song.patterns.find((x) => x.id === player.patternId);
+    if (!p) return stopPattern();
+    const strums = parseStrum(p.text);
+    if (!strums.length) return stopPattern();
+    const bpm = Math.max(20, Math.min(400, num(song.bpm, 90)));
+    const dur = 60 / bpm / 2; // one character = one eighth note
+    const ctx = audio.ctx;
+    while (player.next < ctx.currentTime + 0.12) {
+      const i = player.step % strums.length;
+      strumSound(strums[i], player.next);
+      if (prefs.metronome && player.step % 2 === 0) clickSound(player.next, i === 0);
+      player.queue.push({ t: player.next, i });
+      player.next += dur;
+      player.step++;
+    }
+  }
+
+  function drawPlayhead() {
+    const ctx = audio.ctx;
+    let cur = null;
+    while (player.queue.length && player.queue[0].t <= ctx.currentTime) cur = player.queue.shift();
+    if (cur) {
+      document.querySelectorAll('.arrow-cell.playing').forEach((e) => e.classList.remove('playing'));
+      const el = document.querySelector(`.pattern[data-pid="${player.patternId}"] .arrow-cell[data-i="${cur.i}"]`);
+      if (el) el.classList.add('playing');
+    }
+    player.raf = requestAnimationFrame(drawPlayhead);
+  }
+
+  function startPattern(song, pid) {
+    stopPattern();
+    stopMetro();
+    const ctx = ac();
+    ctx.resume();
+    Object.assign(player, { songId: song.id, patternId: pid, next: ctx.currentTime + 0.06, step: 0, queue: [] });
+    player.timer = setInterval(tick, 25);
+    tick();
+    player.raf = requestAnimationFrame(drawPlayhead);
+    updatePlayButtons();
+  }
+
+  function stopPattern() {
+    clearInterval(player.timer);
+    cancelAnimationFrame(player.raf);
+    player.timer = null;
+    player.patternId = null;
+    player.queue = [];
+    document.querySelectorAll('.arrow-cell.playing').forEach((e) => e.classList.remove('playing'));
+    updatePlayButtons();
+  }
+
+  function updatePlayButtons() {
+    document.querySelectorAll('.pattern').forEach((el) => {
+      const btn = el.querySelector('.play-btn');
+      if (btn) btn.textContent = player.timer && player.patternId === el.dataset.pid ? '■ Stop' : '▶ Play';
+    });
+  }
+
+  // ---------- chords ----------
+  function songChordNames(song) {
+    const out = [];
+    for (const s of song.sections) for (const c of [...chordsIn(s.progression), ...lyricChords(s.lyrics)]) if (!out.includes(c)) out.push(c);
+    for (const c of Object.keys(song.chords)) if (!out.includes(c)) out.push(c);
+    return out;
+  }
+
+  /** Song tuning when it changes the shapes' names (e.g. Drop D); else standard.
+   *  A uniform shift (half step down) keeps shape names, as guitarists usually do. */
+  function namingTuning(song) {
+    const t = parseTuning(song.tuning);
+    return t && !isUniformShift(t) ? t : STANDARD_TUNING;
+  }
+
+  function shapeFor(song, name) {
+    const c = song.chords[name];
+    const tuning = namingTuning(song);
+    if (c) {
+      return { frets: c.frets, baseFret: c.baseFret, roots: Array.isArray(c.roots) ? c.roots : autoRoots(name, c.frets, tuning), custom: true };
+    }
+    const f = lookupShape(name);
+    return f ? { frets: f, roots: autoRoots(name, f, tuning) } : null;
+  }
+
+  function chordTile(song, name, editable) {
+    const sh = shapeFor(song, name);
+    const svg = chordSVG(sh ? sh.frets : [-1, -1, -1, -1, -1, -1], {
+      baseFret: sh && sh.baseFret,
+      roots: sh ? sh.roots : [],
+      unknown: !sh,
+      scale: 1.35,
+    });
+    const tile = h(
+      editable ? 'button' : 'div',
+      {
+        class: 'chord-tile',
+        type: editable ? 'button' : null,
+        title: editable ? `Edit ${name}` : null,
+        onclick: editable ? () => openChordEditor(song, name) : null,
+      },
+      h('div', { class: 'chord-name' }, name),
+      h('div', { class: 'chord-diagram', html: svg }),
+      sh ? h('div', { class: 'chord-frets', title: 'Fret per string, low E to high e' }, sh.frets.map((f) => (f < 0 ? 'x' : f)).join(' ')) : null,
+      editable && !sh ? h('div', { class: 'chord-tag' }, 'tap to draw') : null
+    );
+    return h('div', { class: 'chord-wrap' }, tile,
+      sh ? playButton(() => playFrets(sh.frets, songSoundTuning(song), song.capo || 0), `Hear ${name}`) : null);
+  }
+
+  function openChordEditor(song, name) {
+    const existing = name ? song.chords[name] : null;
+    const used = name && song.sections.some((s) => chordsIn(s.progression).includes(name));
+    chordEditor({
+      title: name || 'New chord',
+      name,
+      lockName: !!name,
+      existing,
+      tuningText: song.tuning,
+      onSave: (n, shape) => { song.chords[n] = shape; save(); renderChordsCard(song); },
+      remove: existing
+        ? { label: used ? 'Reset to default' : 'Remove chord', run: () => { delete song.chords[name]; save(); renderChordsCard(song); } }
+        : null,
+      onBook: addToBook,
+    });
+  }
+
+  function addToBook(name, shape) {
+    if (library.chords.some((c) => c.name === name && c.frets.join() === shape.frets.join())) {
+      toast(`${name} is already in your Chord Book`);
+      return;
+    }
+    library.chords.push({ id: uid(), name, ...shape });
+    saveLibrary();
+    toast(`Saved ${name} to your Chord Book`);
+  }
+
+  /**
+   * Chord drawing dialog.
+   * cfg: title, name, lockName, existing, tuningText, onSave(name, shape),
+   *      remove { label, run }, onBook(name, shape)
+   */
+  function chordEditor(cfg) {
+    const isNew = !cfg.lockName;
+    const existing = cfg.existing || null;
+    let chordName = cfg.name || '';
+    let frets = (existing ? existing.frets : lookupShape(chordName) || [-1, -1, -1, -1, -1, -1]).slice();
+    let base = existing ? existing.baseFret || autoBaseFret(frets) : autoBaseFret(frets);
+    let roots = existing && Array.isArray(existing.roots) ? existing.roots.slice() : null; // null = auto
+    let touched = !!existing;
+    let rootMode = false;
+
+    const preview = h('div', { class: 'fe-preview' });
+    const grid = h('div', { class: 'fe-grid' });
+    const baseLabel = h('span', { class: 'fe-base-label' });
+    const rootBtn = h('button', { class: 'btn small', type: 'button', onclick: () => { rootMode = !rootMode; draw(); } });
+    const rootAutoBtn = h('button', { class: 'btn small ghost', type: 'button', onclick: () => { roots = null; draw(); } }, 'Auto root');
+    const msg = h('p', { class: 'fe-msg' });
+    const suggestBox = h('div', { class: 'fe-suggest' });
+
+    // Tuning used to work out note names. Offer the song's tuning when it differs.
+    const songTuning = parseTuning(cfg.tuningText);
+    const altTuning = songTuning && songTuning.join() !== STANDARD_TUNING.join() ? songTuning : null;
+    let useSongTuning = !!altTuning && !isUniformShift(altTuning);
+    const tuning = () => (useSongTuning && altTuning ? altTuning : STANDARD_TUNING);
+    const tuningToggle = altTuning
+      ? h('label', { class: 'check fe-tuning' },
+          h('input', { type: 'checkbox', checked: useSongTuning, onchange: (e) => { useSongTuning = e.target.checked; draw(); } }),
+          ` name in song tuning (${tuningLabel(altTuning)})`)
+      : null;
+
+    function drawSuggestions() {
+      const found = identifyChord(frets, tuning());
+      const notes = stringNotes(frets, tuning()).filter(Boolean);
+      const kids = [h('div', { class: 'fe-suggest-head' }, 'This shape could be')];
+      if (!notes.length) {
+        kids.push(h('div', { class: 'muted' }, 'Place some fingers to get name ideas.'));
+      } else if (!found.length) {
+        kids.push(h('div', { class: 'muted' }, 'No common chord name fits. Name it yourself.'));
+      } else {
+        kids.push(h('div', { class: 'fe-chips' }, found.map((r, i) =>
+          h('button', {
+            type: 'button',
+            class: 'fe-chip' + (i === 0 ? ' best' : '') + (r.name === chordName ? ' picked' : ''),
+            title: isNew ? `Name it ${r.name}` : 'Suggested name',
+            disabled: !isNew,
+            onclick: () => { chordName = r.name; nameInput.value = r.name; touched = true; draw(); },
+          }, r.name, r.missing.includes(7) ? h('span', { class: 'fe-chip-note' }, ' no 5th') : null))));
+      }
+      if (notes.length) kids.push(h('div', { class: 'fe-notes' }, 'Notes: ', notes.join(' ')));
+      if (tuningToggle) kids.push(tuningToggle);
+      suggestBox.replaceChildren(...kids);
+    }
+
+    const currentRoots = () => (roots ? roots : autoRoots(chordName, frets, tuning()));
+
+    function setFret(i, value) {
+      frets[i] = value;
+      touched = true;
+      draw();
+    }
+
+    function toggleRoot(i) {
+      if (frets[i] < 0) return;
+      const r = currentRoots().slice();
+      const at = r.indexOf(i);
+      if (at >= 0) r.splice(at, 1);
+      else r.push(i);
+      roots = r;
+      draw();
+    }
+
+    function draw() {
+      preview.innerHTML = chordSVG(frets, { baseFret: base, roots: currentRoots(), scale: 1.9 });
+      baseLabel.textContent = base === 1 ? 'Open position' : `Starts at fret ${base}`;
+      rootBtn.textContent = rootMode ? 'Done marking roots' : 'Mark root notes';
+      rootBtn.classList.toggle('active', rootMode);
+      grid.classList.toggle('root-mode', rootMode);
+      msg.textContent = rootMode
+        ? 'Click a dot or open string to ring it as a root note.'
+        : 'Click a fret to place a finger. Click above the nut to switch open ○ / muted ✕.';
+      const r = currentRoots();
+
+      const rows = [];
+      rows.push(
+        h('div', { class: 'fe-row fe-top' }, h('span', { class: 'fe-label' }),
+          frets.map((f, i) =>
+            h('button', {
+              type: 'button',
+              class: 'fe-cell fe-open' + (r.includes(i) && f === 0 ? ' root' : ''),
+              title: f < 0 ? 'Muted' : f === 0 ? 'Open' : 'Fretted',
+              onclick: () => (rootMode ? toggleRoot(i) : setFret(i, f === 0 ? -1 : 0)),
+            }, f < 0 ? '✕' : f === 0 ? '○' : '')
+          ))
+      );
+      for (let row = 0; row < 5; row++) {
+        const fretNo = base + row;
+        rows.push(
+          h('div', { class: 'fe-row' + (row === 0 && base === 1 ? ' first' : '') },
+            h('span', { class: 'fe-label' }, String(fretNo)),
+            frets.map((f, i) =>
+              h('button', {
+                type: 'button',
+                class: 'fe-cell' + (f === fretNo ? ' on' : '') + (f === fretNo && r.includes(i) ? ' root' : ''),
+                title: `${STRING_NAMES[i]} string, fret ${fretNo}`,
+                onclick: () => (rootMode ? (f === fretNo ? toggleRoot(i) : null) : setFret(i, f === fretNo ? 0 : fretNo)),
+              }, h('span', { class: 'fe-dot' }))
+            ))
+        );
+      }
+      const open = stringNotes([0, 0, 0, 0, 0, 0], tuning());
+      rows.push(h('div', { class: 'fe-row fe-strings' }, h('span', { class: 'fe-label' }), open.map((n, i) => h('span', { class: 'fe-cell' }, i === 5 && n === 'E' ? 'e' : n))));
+      grid.replaceChildren(...rows);
+      drawSuggestions();
+    }
+
+    const nameInput = h('input', {
+      class: 'fe-name',
+      value: chordName,
+      placeholder: 'Chord name, e.g. Emaj13',
+      disabled: !isNew,
+      oninput: (e) => {
+        chordName = e.target.value.trim();
+        if (!touched) {
+          const f = lookupShape(chordName);
+          frets = f || [-1, -1, -1, -1, -1, -1];
+          base = autoBaseFret(frets);
+        }
+        draw();
+      },
+    });
+
+    const body = h('div', { class: 'fe' },
+      h('div', { class: 'fe-left' },
+        nameInput,
+        grid,
+        h('div', { class: 'fe-controls' },
+          h('button', { class: 'btn small', type: 'button', title: 'Move window up the neck', onclick: () => { base = Math.max(1, base - 1); draw(); } }, '−'),
+          baseLabel,
+          h('button', { class: 'btn small', type: 'button', title: 'Move window down the neck', onclick: () => { base = Math.min(20, base + 1); draw(); } }, '+')),
+        h('div', { class: 'fe-controls' }, rootBtn, rootAutoBtn),
+        msg),
+      h('div', { class: 'fe-right' },
+        preview,
+        suggestBox,
+        h('div', { class: 'fe-controls col' },
+          h('button', {
+            class: 'btn small ghost', type: 'button',
+            onclick: () => {
+              const f = lookupShape(chordName);
+              if (!f) { msg.textContent = `No built-in shape for "${chordName || '?'}". Draw it by hand.`; return; }
+              frets = f; base = autoBaseFret(f); roots = null; touched = true; draw();
+            },
+          }, 'Use suggested shape'),
+          h('button', { class: 'btn small', type: 'button', title: 'Strum this shape', onclick: () => playFrets(frets, tuning()) }, '▶ Hear it'),
+          h('button', { class: 'btn small ghost', type: 'button', onclick: () => { frets = [-1, -1, -1, -1, -1, -1]; base = 1; roots = null; touched = true; draw(); } }, 'Clear'))));
+
+    const shapeNow = () => ({ frets: frets.slice(), baseFret: base, roots: roots ? roots.slice() : undefined });
+    const needName = () => {
+      if (chordName) return false;
+      nameInput.focus();
+      msg.textContent = 'Give the chord a name first.';
+      return true;
+    };
+    const footer = [
+      cfg.remove ? h('button', { class: 'btn small danger', type: 'button', onclick: () => { cfg.remove.run(); closeModal(); } }, cfg.remove.label) : null,
+      cfg.onBook ? h('button', { class: 'btn small ghost', type: 'button', title: 'Keep this chord in your Chord Book', onclick: () => { if (!needName()) cfg.onBook(chordName, shapeNow()); } }, '♡ Chord Book') : null,
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn small ghost', type: 'button', onclick: closeModal }, 'Cancel'),
+      h('button', { class: 'btn small primary', type: 'button', onclick: () => { if (needName()) return; cfg.onSave(chordName, shapeNow()); closeModal(); } }, 'Save chord'),
+    ];
+
+    openModal(cfg.title, body, footer);
+    draw();
+    if (isNew) nameInput.focus();
+  }
+
+  // ---------- modal ----------
+  /** Like el.append, but flattens arrays and skips null/false (el.append would print "null"). */
+  function appendAll(el, ...kids) {
+    el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+  }
+
+  function openModal(title, body, footer) {
+    closeModal();
+    const backdrop = h('div', { class: 'modal-backdrop' },
+      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        h('div', { class: 'modal-head' },
+          h('h2', null, title),
+          h('button', { class: 'icon-btn', type: 'button', title: 'Close', onclick: closeModal }, '✕')),
+        body,
+        h('div', { class: 'modal-foot' }, footer)));
+    backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) closeModal(); });
+    $('#modal-root').append(backdrop);
+  }
+
+  // Called when a modal is dismissed without a choice (✕, Escape, click outside).
+  let modalOnDismiss = null;
+
+  function closeModal() {
+    const dismiss = modalOnDismiss;
+    modalOnDismiss = null;
+    $('#modal-root').innerHTML = '';
+    if (dismiss) dismiss();
+  }
+
+  /**
+   * In-app replacement for window.confirm. Runs onOk when confirmed; onCancel when
+   * cancelled or dismissed. With need === false it skips the question and runs onOk.
+   */
+  function askConfirm({ need = true, title, message, ok = 'Delete', cancel = 'Cancel', danger = true }, onOk, onCancel) {
+    if (!need) { onOk(); return; }
+    const choose = (fn) => () => { modalOnDismiss = null; closeModal(); if (fn) fn(); };
+    const okBtn = h('button', { class: 'btn ' + (danger ? 'danger solid' : 'primary'), type: 'button', onclick: choose(onOk) }, ok);
+    const cancelBtn = h('button', { class: 'btn ghost', type: 'button', onclick: choose(onCancel) }, cancel);
+    openModal(title, h('div', { class: 'modal-body' }, h('p', { class: 'confirm-text' }, message)), [cancelBtn, okBtn]);
+    modalOnDismiss = onCancel || null;
+    // Enter should never delete by accident: destructive questions focus Cancel.
+    setTimeout(() => (danger ? cancelBtn : okBtn).focus(), 0);
+  }
+
+  // ---------- rendering: sidebar ----------
+  function fillFilter(select, label, values) {
+    const keep = select.value;
+    select.replaceChildren(h('option', { value: '' }, label), ...values.map((v) => h('option', { value: v }, v)));
+    select.value = values.includes(keep) ? keep : '';
+  }
+
+  const uniqueSorted = (list) =>
+    [...new Set(list.map((v) => v.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+
+  function renderSongList() {
+    const artistSel = $('#filter-artist');
+    const genreSel = $('#filter-genre');
+    fillFilter(artistSel, 'All artists', uniqueSorted(songs.map((s) => s.artist)));
+    // Genre filter: Other (songs with no genre) first, then the genres in use A–Z.
+    const keepGenre = genreSel.value;
+    const usedGenres = uniqueSorted(songs.map((s) => s.genre));
+    genreSel.replaceChildren(h('option', { value: '' }, 'All genres'),
+      songs.some((s) => !s.genre.trim()) ? h('option', { value: GENRE_OTHER }, 'Other') : null,
+      ...usedGenres.map((g) => h('option', { value: g }, g)));
+    genreSel.value = [...genreSel.options].some((o) => o.value === keepGenre) ? keepGenre : '';
+
+    const q = $('#search').value.trim().toLowerCase();
+    const artist = artistSel.value.toLowerCase();
+    const genre = genreSel.value.toLowerCase();
+    const guitar = $('#filter-guitar').value;
+    const ul = $('#song-list');
+    ul.innerHTML = '';
+    const list = songs
+      .filter((s) => !q || `${s.title} ${s.artist} ${s.genre}`.toLowerCase().includes(q))
+      .filter((s) => !artist || s.artist.trim().toLowerCase() === artist)
+      .filter((s) => !genre || (genre === GENRE_OTHER ? !s.genre.trim() : s.genre.trim().toLowerCase() === genre))
+      .filter((s) => !guitar || s.instrument === guitar || s.instrument === 'both')
+      .sort((a, b) => (a.title || 'Untitled').localeCompare(b.title || 'Untitled', undefined, { sensitivity: 'base' }));
+    const filtering = q || artist || genre || guitar;
+    $('#song-count').textContent = filtering ? `${list.length} of ${songs.length} songs` : `${songs.length} songs`;
+    if (!list.length) {
+      ul.append(h('li', { class: 'song-empty' }, filtering ? 'No matches' : 'No songs yet'));
+      return;
+    }
+    const item = (s) => h('li', null,
+      h('button', { class: 'song-item kind-' + songKind(s) + (s.id === currentId ? ' active' : ''), type: 'button', onclick: () => { if (s.id !== currentId) view = openView(); selectSong(s.id); } },
+        h('span', { class: 'song-title' }, s.title || 'Untitled'),
+        h('span', { class: 'song-sub' }, [s.artist, s.genre].filter(Boolean).join(' · ') || ' ')));
+    // Two groups: the user's own songs, then the preloaded Song library.
+    // Each group folds up; a search always shows its matches.
+    const collapsed = prefs.collapsedGroups || {};
+    const group = (key, items) => {
+      const open = filtering || !collapsed[key];
+      ul.append(h('li', { class: 'song-group ' + key },
+        h('div', { class: 'song-group-row' },
+          h('button', {
+            class: 'song-group-head' + (open ? ' open' : ''), type: 'button', disabled: !!filtering,
+            onclick: () => { prefs.collapsedGroups = { ...collapsed, [key]: !collapsed[key] }; savePrefs(); renderSongList(); },
+          }, h('span', { class: 'caret' }, open ? '▾' : '▸'), h('span', { class: 'kind-dot ' + key }), KIND_INFO[key].group, h('span', { class: 'song-group-count' }, String(items.length))),
+        )));
+      if (!open) return;
+      if (!items.length) ul.append(h('li', { class: 'song-empty' }, 'No songs yet'));
+      items.forEach((s) => ul.append(item(s)));
+    };
+    const by = (k) => list.filter((s) => songKind(s) === k);
+    for (const k of ['mine', 'library']) {
+      const items = by(k);
+      if (!filtering || items.length) group(k, items);
+    }
+  }
+
+  // ---------- rendering: main ----------
+  function renderAll() {
+    renderSongList();
+    renderMain();
+  }
+
+  function renderTabs() {
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  }
+
+  function setTab(t) {
+    tab = t;
+    closeModal();
+    renderTabs();
+    renderMain();
+    $('#main').scrollTop = 0;
+  }
+
+  /** How songs open: the sheet (default) or the editor, from Settings. */
+  const openView = () => (prefs.openView === 'edit' ? 'edit' : 'sheet');
+
+  function openSong(id) {
+    view = openView();
+    selectSong(id);
+  }
+
+  function renderMain() {
+    closePopover();
+    stopTuningPlay();
+    stopDrill();
+    stopPattern();
+    const main = $('#main');
+    main.innerHTML = '';
+    $('#tuning-names').replaceChildren(...[...TUNINGS.map((t) => t.name), ...library.tunings.map((t) => t.name)].map((n) => h('option', { value: n })));
+    if (tab !== 'songs') {
+      main.append(h('div', { class: 'toolbar' },
+        h('span', { class: 'hub-crumb' }, TAB_TITLES[tab]),
+        metronomeWidget(null),
+        h('span', { class: 'spacer' }),
+        h('span', { id: 'save-status', class: 'tool-label' })));
+      const pages = { home: renderHome, chords: renderChordBook, progressions: renderProgressions, tunings: renderTunings, scales: renderScales, warmups: renderWarmups, theory: renderTheory, tone: renderToneHub, settings: renderSettings };
+      main.append(pages[tab]());
+      if (tab === 'tunings' && focusTuning) {
+        queueMicrotask(() => {
+          const el = document.querySelector('.tuning-card.focus');
+          if (el) el.scrollIntoView({ block: 'center' });
+        });
+      }
+      return;
+    }
+    const song = current();
+    if (!song) {
+      main.append(h('div', { class: 'empty' }, h('p', null, 'No song selected.'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => newSong() }, '+ Add song')));
+      return;
+    }
+    main.append(renderToolbar(song));
+    main.append(view === 'sheet' ? renderSheet(song) : renderEditor(song));
+  }
+
+  function renderToolbar(song) {
+    const seg = (v, label) =>
+      h('button', { type: 'button', class: view === v ? 'active' : '', onclick: () => { view = v; renderMain(); } }, label);
+    return h('div', { class: 'toolbar' },
+      h('div', { class: 'seg' }, seg('edit', 'Edit'), seg('sheet', 'Sheet')),
+      metronomeWidget(song),
+      view === 'sheet' ? transposeBar(song) : null,
+      h('span', { class: 'spacer' }),
+      h('span', { id: 'save-status', class: 'tool-label' }),
+      h('button', { class: 'btn small dark', type: 'button', onclick: printSheet }, 'Print'),
+      h('button', { class: 'btn small dark danger', type: 'button', onclick: () => deleteSong(song) }, 'Delete song'));
+  }
+
+  function boxLabel(text, color) {
+    return h('h2', { class: `box-label ${color}` }, text);
+  }
+
+  function field(label, input) {
+    return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), input);
+  }
+
+  // ---------- info board ----------
+  // The yellow INFO note at the top of a song: tempo player, time signature,
+  // tuning and capo, each with a small diagram. editable = the Edit view.
+
+  /** How to count a bar: [label, strong?] per eighth or beat. */
+  function countFor(sig) {
+    const [n, d] = sig.split('/').map(Number);
+    if (d === 8) {
+      const groups = n === 7 ? [2, 2, 3] : Array.from({ length: n / 3 }, () => 3);
+      const out = [];
+      let k = 1;
+      for (const g of groups) for (let i = 0; i < g; i++) out.push([String(k++), i === 0]);
+      return out;
+    }
+    const out = [];
+    for (let i = 1; i <= n; i++) out.push([String(i), true], ['&', false]);
+    return out;
+  }
+
+  function timeSigInfo(sig) {
+    const [n, d] = sig.split('/').map(Number);
+    if (d === 8 && n % 3 === 0) return `${n / 3} big beats per bar, each split into 3`;
+    if (n === 7 && d === 8) return '7 quick counts: 2 + 2 + 3';
+    return `${n} beats per bar, the quarter note gets the beat`;
+  }
+
+  function capoSVG(capo) {
+    const frets = Math.max(5, capo + 1);
+    const w = 150, hgt = 64, left = 10, top = 8, fw = (w - left - 6) / frets, sh = (hgt - top - 14) / 5;
+    let svg = `<svg viewBox="0 0 ${w} ${hgt}" width="${w}" height="${hgt}" aria-hidden="true">`;
+    svg += `<rect x="${left - 3}" y="${top - 1}" width="4" height="${sh * 5 + 2}" fill="#1b1b1d"/>`;
+    for (let f = 1; f <= frets; f++) svg += `<line x1="${left + f * fw}" y1="${top}" x2="${left + f * fw}" y2="${top + sh * 5}" stroke="#7a6f4f" stroke-width="1"/>`;
+    for (let s = 0; s < 6; s++) svg += `<line x1="${left}" y1="${top + s * sh}" x2="${w - 6}" y2="${top + s * sh}" stroke="#1b1b1d" stroke-width="${1 + (5 - s) * 0.18}"/>`;
+    for (const f of [3, 5, 7, 9, 12]) if (f <= frets) svg += `<circle cx="${left + (f - 0.5) * fw}" cy="${top + sh * 2.5}" r="2.2" fill="#b9ab7a"/>`;
+    if (capo > 0) {
+      const x = left + (capo - 0.28) * fw;
+      svg += `<rect x="${x - 4}" y="${top - 5}" width="8" height="${sh * 5 + 10}" rx="4" fill="#d9558f"/>`;
+    }
+    for (let f = 1; f <= frets; f++) svg += `<text x="${left + (f - 0.5) * fw}" y="${hgt - 1}" text-anchor="middle" font-size="9" fill="#6b6247">${f}</text>`;
+    return svg + '</svg>';
+  }
+
+  function refreshBeatDots() {
+    const n = metroBeats();
+    document.querySelectorAll('.metro-dots').forEach((c) => {
+      if (c.children.length !== n) c.replaceChildren(...Array.from({ length: n }, (_, i) => h('span', { class: 'metro-dot' + (i === 0 ? ' first' : '') })));
+    });
+  }
+
+  function infoBoard(song, editable) {
+    const pcs = parseTuning(song.tuning);
+    const tile = (cls, label, ...kids) => h('div', { class: 'info-tile ' + cls }, h('div', { class: 'info-label' }, label), kids);
+
+    // tempo player
+    const tempo = tile('tempo', 'Tempo',
+      h('div', { class: 'tempo-main' },
+        h('button', { class: 'metro-play big' + (metro.timer ? ' on' : ''), type: 'button', title: 'Start or stop the click', onclick: () => (metro.timer ? stopMetro() : startMetro()) }, metro.timer ? '■' : '▶'),
+        h('div', { class: 'tempo-num' },
+          h('input', { class: 'metro-bpm info-bpm', type: 'number', min: 20, max: 300, value: metroBpm(), title: "This song's tempo", onchange: (e) => setBpm(num(e.target.value, 100)) }),
+          h('span', { class: 'tempo-unit' }, 'bpm'))),
+      h('span', { class: 'metro-dots big' }, Array.from({ length: metroBeats() }, (_, i) => h('span', { class: 'metro-dot' + (i === 0 ? ' first' : '') }))),
+      h('div', { class: 'tempo-tools' },
+        h('button', { class: 'btn small', type: 'button', title: 'Slower', onclick: () => setBpm(metroBpm() - 5) }, '−5'),
+        h('button', { class: 'btn small', type: 'button', title: 'Faster', onclick: () => setBpm(metroBpm() + 5) }, '+5'),
+        h('button', { class: 'btn small', type: 'button', title: 'Tap along with the song to set the tempo', onclick: tapTempo }, 'Tap')));
+
+    // time signature
+    const countRow = h('div', { class: 'count-row' });
+    const sigNum = h('div', { class: 'sig-stack' });
+    const sigHint = h('div', { class: 'info-hint' });
+    const drawSig = () => {
+      const [n, d] = song.timeSig.split('/');
+      sigNum.replaceChildren(h('span', null, n), h('span', null, d));
+      countRow.replaceChildren(...countFor(song.timeSig).map(([t, strong], i) => h('span', { class: 'count' + (strong ? ' strong' : '') + (i === 0 ? ' one' : '') }, t)));
+      sigHint.textContent = timeSigInfo(song.timeSig);
+    };
+    drawSig();
+    const time = tile('time', 'Time',
+      h('div', { class: 'time-main' }, sigNum,
+        editable ? h('select', { class: 'info-select', value: song.timeSig, title: 'Time signature', onchange: (e) => { song.timeSig = e.target.value; save(); drawSig(); refreshBeatDots(); } }, TIME_SIGS.map((t) => h('option', { value: t }, t))) : null),
+      countRow, sigHint);
+
+    // tuning
+    const tuningBody = h('div', { class: 'tuning-body' });
+    const drawTuning = () => {
+      const p = parseTuning(song.tuning);
+      if (!p) {
+        tuningBody.replaceChildren(h('div', { class: 'info-hint' }, song.tuning ? `"${song.tuning}" (write six notes to see the strings)` : 'Standard'));
+        return;
+      }
+      const pills = p.map((x, i) => h('button', { class: 'tstring' + (x !== STANDARD_TUNING[i] ? ' changed' : ''), type: 'button', title: `Play string ${6 - i}`, onclick: () => playString(p, i) }, PREFERRED_NAMES[x]));
+      tuningBody.replaceChildren(
+        h('div', { class: 'tuning-name' }, tuningNameFor(p) || tuningLabel(p), playButton((btn) => playTuning(p, pills, btn), 'Play each string, then all together')),
+        h('div', { class: 'tuning-strings' }, pills));
+    };
+    drawTuning();
+    const tuning = tile('tuning', 'Tuning',
+      editable ? h('input', { class: 'info-input', list: 'tuning-names', value: song.tuning, placeholder: 'Standard', oninput: (e) => { song.tuning = e.target.value; save(); drawTuning(); } }) : null,
+      tuningBody,
+      h('button', { class: 'sticky-link small', type: 'button', title: 'See this tuning and other songs in it', onclick: () => goToTuning(song) }, 'tuner & more ↗'));
+
+    // capo and key
+    const capoPic = h('div', { class: 'capo-pic' });
+    const capoText = h('div', { class: 'info-hint' });
+    const drawCapo = () => {
+      capoPic.innerHTML = capoSVG(song.capo);
+      const shapes = song.key && song.capo > 0 ? transposeChord(song.key.trim().split(/\s+/)[0], -song.capo) : '';
+      capoText.textContent = song.capo > 0
+        ? `Capo on fret ${song.capo}.` + (shapes && shapes !== song.key ? ` Play ${shapes} shapes to sound in ${song.key}.` : '')
+        : 'No capo.';
+    };
+    drawCapo();
+    const capo = tile('capo', 'Capo & key',
+      h('div', { class: 'capo-main' },
+        h('div', { class: 'key-big' }, h('span', { class: 'info-k' }, 'key'),
+          editable ? h('input', { class: 'info-input key-in', list: 'key-names', value: song.key, placeholder: 'E', oninput: (e) => { song.key = e.target.value; save(); renderSongList(); drawCapo(); } }) : h('b', null, song.key || '—')),
+        h('div', { class: 'key-big' }, h('span', { class: 'info-k' }, 'capo'),
+          editable ? h('input', { class: 'info-input capo-in', type: 'number', min: 0, max: 12, value: song.capo, oninput: (e) => { song.capo = Math.max(0, Math.min(12, num(e.target.value, 0))); save(); drawCapo(); } }) : h('b', null, song.capo > 0 ? String(song.capo) : '—'))),
+      capoPic, capoText,
+      h('button', { class: 'sticky-link small', type: 'button', title: 'See the scales for this key on the neck', onclick: () => goToScale(song) }, 'scales for this key ↗'));
+
+    // guitar and genre
+    const meta = h('div', { class: 'info-meta' },
+      h('span', { class: 'info-k' }, 'guitar'),
+      editable
+        ? h('select', { class: 'info-select', value: song.instrument, onchange: (e) => { song.instrument = e.target.value; save(); renderSongList(); renderTonesCard(song); } }, Object.entries(GUITAR_TYPES).map(([v, label]) => h('option', { value: v }, label)))
+        : h('b', null, GUITAR_TYPES[song.instrument]),
+      h('span', { class: 'info-k' }, 'genre'),
+      editable
+        ? genreSelect(song)
+        : h('b', null, song.genre || 'Other'));
+
+    return h('section', { class: 'info-board' },
+      h('div', { class: 'sticky-title' }, 'INFO'),
+      h('div', { class: 'info-grid' }, tempo, time, tuning, capo),
+      meta);
+  }
+
+  /** Shrinks the title input so long titles stay visible. */
+  function fitTitle(input) {
+    const n = input.value.length;
+    input.style.fontSize = n > 30 ? '30px' : n > 22 ? '38px' : n > 16 ? '46px' : '';
+    return input;
+  }
+
+  function renderEditor(song) {
+    const cur = currentTrack(song);
+    const page = h('article', { class: 'page' });
+    appendAll(page, 
+      h('header', { class: 'page-head' },
+        h('div', { class: 'page-title' },
+          fitTitle(h('input', { class: 'title-input', value: song.title, placeholder: 'Song title', oninput: (e) => { song.title = e.target.value; fitTitle(e.target); save(); renderSongList(); } })),
+          h('div', { class: 'by-line' }, 'by ',
+            h('input', { class: 'artist-input', value: song.artist, placeholder: 'artist', oninput: (e) => { song.artist = e.target.value; save(); renderSongList(); } })),
+          kindRow(song)),
+        null),
+      infoBoard(song, true),
+      // Lessons and recordings are for learning songs, not for writing your own.
+      songKind(song) === 'mine' ? null : h('section', { id: 'links-card', class: 'block' }),
+      h('section', { id: 'tones-card', class: 'block' }),
+      trackBar(song, true),
+      cur
+        ? renderTrackView(song, cur, true)
+        : h('div', { class: 'rhythm-view' },
+            h('section', { id: 'chords-card', class: 'block' }),
+            h('section', { id: 'patterns-card', class: 'block' }),
+            h('section', { id: 'sections-card', class: 'block' })),
+      h('section', { class: 'block' },
+        boxLabel(songKind(song) === 'mine' ? 'Ideas' : 'Notes', 'purple'),
+        h('textarea', { class: 'notes', rows: 3, value: song.notes, placeholder: songKind(song) === 'mine' ? 'Lyric scraps, melody ideas, what to try next…' : 'Feel, picking, where you learned it, things to remember…', oninput: (e) => { song.notes = e.target.value; save(); } })));
+    queueMicrotask(() => {
+      renderLinksCard(song);
+      if (cur) return renderTonesCard(song);
+      renderChordsCard(song);
+      renderPatternsCard(song);
+      renderTonesCard(song);
+      renderSectionsCard(song);
+    });
+    return page;
+  }
+
+  function blockHead(label, color, hint, ...actions) {
+    return h('div', { class: 'block-head' },
+      boxLabel(label, color),
+      h('span', { class: 'spacer' }),
+      actions);
+  }
+
+  function renderChordsCard(song) {
+    const card = $('#chords-card');
+    if (!card) return;
+    card.innerHTML = '';
+    card.append(blockHead('Chords', 'green', 'Chords from your sections show up here. Click one to draw your own fingering.',
+      h('button', { class: 'btn small', type: 'button', onclick: () => openChordEditor(song, '') }, '+ Add chord')));
+    const names = songChordNames(song);
+    const grid = h('div', { class: 'chord-grid' });
+    if (!names.length) grid.append(h('p', { class: 'muted' }, 'No chords yet. Type some into a section below, or add one here.'));
+    for (const n of names) grid.append(chordTile(song, n, true));
+    card.append(grid);
+  }
+
+  let chordsTimer;
+  function scheduleChordsRefresh(song) {
+    clearTimeout(chordsTimer);
+    chordsTimer = setTimeout(() => renderChordsCard(song), 350);
+  }
+
+  function renderPatternsCard(song) {
+    const card = $('#patterns-card');
+    if (!card) return;
+    card.innerHTML = '';
+    const metro = h('label', { class: 'check' },
+      h('input', { type: 'checkbox', checked: prefs.metronome, onchange: (e) => { prefs.metronome = e.target.checked; savePrefs(); } }),
+      ' click track');
+    card.append(blockHead('Strumming', 'blue', 'Type D for down, U for up, X for a mute. A space is a skipped strum.', metro,
+      h('button', { class: 'btn small', type: 'button', onclick: () => addPattern(song) }, '+ Add pattern')));
+    const list = h('div', { class: 'pattern-list' });
+    if (!song.patterns.length) list.append(h('p', { class: 'muted' }, 'No patterns yet.'));
+    for (const p of song.patterns) list.append(patternRow(song, p));
+    card.append(list);
+    updatePlayButtons();
+  }
+
+  function patternRow(song, p) {
+    const arrows = h('div', { class: 'arrow-wrap' }, arrowRow(p.text));
+    return h('div', { class: 'pattern', 'data-pid': p.id },
+      h('div', { class: 'pattern-head' },
+        h('input', { class: 'pattern-name', value: p.name, placeholder: 'Pattern name', oninput: (e) => { p.name = e.target.value; save(); refreshPatternSelects(song); } }),
+        h('input', {
+          class: 'strum-input', value: p.text, placeholder: 'D DU UDU', spellcheck: false, autocomplete: 'off',
+          oninput: (e) => { p.text = e.target.value; save(); arrows.replaceChildren(arrowRow(p.text)); refreshSectionStrums(song); },
+        }),
+        h('button', { class: 'btn small play-btn', type: 'button', onclick: () => (player.timer && player.patternId === p.id ? stopPattern() : startPattern(song, p.id)) }, '▶ Play'),
+        h('button', { class: 'btn small ghost', type: 'button', onclick: () => deletePattern(song, p) }, 'Delete')),
+      arrows);
+  }
+
+  /** Big arrows for a typed pattern. */
+  function arrowRow(text) {
+    const strums = parseStrum(text);
+    if (!strums.length) return h('div', { class: 'arrow-row empty' }, 'Type a pattern like DDDUDU');
+    return h('div', { class: 'arrow-row' },
+      strums.map((v, i) => h('span', { class: 'arrow-cell' + (v ? ' s-' + v : ' skip'), 'data-i': String(i) }, SYMBOL[v] || '·')));
+  }
+
+  function miniStrum(song, p) {
+    return h('span', { class: 'mini-strum' },
+      parseStrum(p.text).map((v) => h('span', { class: 'mini-slot' + (v ? ' s-' + v : '') }, SYMBOL[v] || '·')));
+  }
+
+  function addPattern(song) {
+    const p = { id: uid(), name: `Pattern ${song.patterns.length + 1}`, text: '' };
+    song.patterns.push(p);
+    save();
+    renderPatternsCard(song);
+    refreshPatternSelects(song);
+    const input = document.querySelector(`.pattern[data-pid="${p.id}"] .strum-input`);
+    if (input) input.focus();
+  }
+
+  function deletePattern(song, p) {
+    const users = song.sections.filter((s) => s.patternId === p.id);
+    askConfirm({ need: users.length > 0, title: 'Delete pattern?', message: `"${p.name || 'This pattern'}" is used by ${users.length} section(s). Delete it anyway?` }, () => {
+      if (player.patternId === p.id) stopPattern();
+      song.patterns = song.patterns.filter((x) => x !== p);
+      users.forEach((s) => (s.patternId = ''));
+      save();
+      renderPatternsCard(song);
+      refreshPatternSelects(song);
+    });
+  }
+
+  // ---------- sections ----------
+  /** play(name) is optional; with it, chord names become buttons that sound the chord. */
+  function barsView(text, play) {
+    const rows = parseProgression(text);
+    if (!rows.length) return h('div', { class: 'bars-empty' }, 'No chords yet');
+    return h('div', { class: 'bars' },
+      rows.map((row) =>
+        h('div', { class: 'bar-row' },
+          row.map((bar) => h('div', { class: 'bar' }, bar.map((c) => (isChord(c) && play
+            ? h('button', { class: 'bar-chord playable', type: 'button', title: `Hear ${c}`, onclick: () => play(c) }, c)
+            : h('span', { class: isChord(c) ? 'bar-chord' : 'bar-text' }, c))))))));
+  }
+
+  function patternOptions(song) {
+    return [h('option', { value: '' }, '— none —'), ...song.patterns.map((p) => h('option', { value: p.id }, p.name || 'Untitled pattern'))];
+  }
+
+  function refreshPatternSelects(song) {
+    document.querySelectorAll('.section[data-sid]').forEach((el) => {
+      const s = song.sections.find((x) => x.id === el.dataset.sid);
+      const sel = el.querySelector('.pattern-select');
+      if (!s || !sel) return;
+      sel.replaceChildren(...patternOptions(song));
+      sel.value = s.patternId || '';
+      if (el._updateStrum) el._updateStrum();
+    });
+  }
+
+  function refreshSectionStrums() {
+    document.querySelectorAll('.section[data-sid]').forEach((el) => el._updateStrum && el._updateStrum());
+  }
+
+  function renderSectionsCard(song) {
+    const card = $('#sections-card');
+    if (!card) return;
+    card.innerHTML = '';
+    card.append(blockHead('Song', 'pink', 'Type chords with | between bars and spaces for two chords in one bar. A new line starts a new row.'));
+    const list = h('div', { class: 'section-list' });
+    if (!song.sections.length) list.append(h('p', { class: 'muted' }, 'Add a section to start.'));
+    song.sections.forEach((s, idx) => list.append(sectionCard(song, s, idx)));
+    card.append(list,
+      h('div', { class: 'add-row' },
+        ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Outro'].map((n) =>
+          h('button', { class: 'btn small', type: 'button', onclick: () => addSection(song, n) }, '+ ' + n))));
+  }
+
+  function iconBtn(sym, title, disabled, fn) {
+    return h('button', { class: 'icon-btn', type: 'button', title, disabled, onclick: fn }, sym);
+  }
+
+  function sectionCard(song, s, idx) {
+    const preview = h('div', { class: 'bars-wrap' });
+    const strumInfo = h('div', { class: 'strum-info' });
+    const updatePreview = () => preview.replaceChildren(barsView(s.progression, (c) => playChordName(song, c)));
+    const updateStrum = () => {
+      const p = song.patterns.find((x) => x.id === s.patternId);
+      strumInfo.replaceChildren(p ? miniStrum(song, p) : h('span', { class: 'muted' }, ''));
+    };
+    const sel = h('select', { class: 'pattern-select mini-select', value: s.patternId || '', onchange: (e) => { s.patternId = e.target.value; save(); updateStrum(); } }, patternOptions(song));
+    const el = h('div', { class: 'section', 'data-sid': s.id },
+      h('div', { class: 'section-head' },
+        h('input', { class: 'section-name', list: 'section-names', value: s.name, placeholder: 'Section', oninput: (e) => { s.name = e.target.value; save(); } }),
+        h('label', { class: 'repeat', title: 'How many times' }, '×',
+          h('input', { type: 'number', min: 1, max: 64, value: s.repeat, oninput: (e) => { s.repeat = Math.max(1, num(e.target.value, 1)); save(); } })),
+        h('label', { class: 'strum-label' }, 'strum ', sel),
+        strumInfo,
+        song.tones.length || song.sections.some((x) => x.toneId)
+          ? h('label', { class: 'strum-label' }, 'tone ',
+              h('select', { class: 'tone-select mini-select', value: s.toneId || '', onchange: (e) => { s.toneId = e.target.value; save(); } }, toneOptions(song)))
+          : null,
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn small section-play', type: 'button', title: 'Play this section at the song tempo', onclick: (e) => playSection(song, s, preview, e.currentTarget) }, '▶ Play'),
+        iconBtn('↑', 'Move up', idx === 0, () => moveSection(song, idx, -1)),
+        iconBtn('↓', 'Move down', idx === song.sections.length - 1, () => moveSection(song, idx, 1)),
+        iconBtn('♡', 'Save this progression to Progressions', false, () => saveSectionProgression(song, s)),
+        iconBtn('⧉', 'Duplicate', false, () => dupSection(song, idx)),
+        iconBtn('✕', 'Delete section', false, () => delSection(song, idx))),
+      h('div', { class: 'section-body' },
+        h('div', { class: 'col' },
+          h('textarea', {
+            class: 'progression', rows: 2, spellcheck: false, placeholder: 'E | Amaj7 | E | Amaj7',
+            value: s.progression,
+            oninput: (e) => { s.progression = e.target.value; save(); updatePreview(); scheduleChordsRefresh(song); },
+          }),
+          preview),
+        h('textarea', { class: 'lyrics', rows: 3, placeholder: 'Lyrics. Put chords in brackets: [G]Here comes the [C]sun', value: s.lyrics, oninput: (e) => { s.lyrics = e.target.value; save(); scheduleChordsRefresh(song); } })));
+    el._updateStrum = updateStrum;
+    updatePreview();
+    updateStrum();
+    return el;
+  }
+
+  function addSection(song, name) {
+    const last = song.sections[song.sections.length - 1];
+    const s = {
+      id: uid(),
+      name,
+      progression: '',
+      patternId: (last && last.patternId) || (song.patterns[0] && song.patterns[0].id) || '',
+      toneId: (last && last.toneId) || '',
+      repeat: 1,
+      lyrics: '',
+    };
+    song.sections.push(s);
+    save();
+    renderSectionsCard(song);
+    const ta = document.querySelector(`.section[data-sid="${s.id}"] .progression`);
+    if (ta) { ta.focus(); ta.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  }
+
+  function moveSection(song, idx, d) {
+    const j = idx + d;
+    if (j < 0 || j >= song.sections.length) return;
+    [song.sections[idx], song.sections[j]] = [song.sections[j], song.sections[idx]];
+    save();
+    renderSectionsCard(song);
+  }
+
+  function dupSection(song, idx) {
+    const copy = { ...song.sections[idx], id: uid() };
+    song.sections.splice(idx + 1, 0, copy);
+    save();
+    renderSectionsCard(song);
+  }
+
+  function delSection(song, idx) {
+    const s = song.sections[idx];
+    askConfirm({ need: !!(s.progression.trim() || s.lyrics.trim()), title: 'Delete section?', message: `Delete the "${s.name || 'untitled'}" section?` }, () => {
+      const i = song.sections.indexOf(s);
+      if (i >= 0) song.sections.splice(i, 1);
+      save();
+      renderSectionsCard(song);
+      scheduleChordsRefresh(song);
+    });
+  }
+
+  // ---------- playing a section ----------
+  /** Eighth notes in one bar of the song's time signature (6/8 -> 6, 4/4 -> 8). */
+  function eighthsPerBar(song) {
+    const [n, d] = (song.timeSig || '4/4').split('/').map(Number);
+    return Math.max(2, d === 8 ? n : n * 2);
+  }
+
+  /** The chords a section plays: its progression, or else the [chords] in its lyrics, one per bar. */
+  function sectionChordText(s) {
+    if (chordsIn(s.progression).length) return s.progression;
+    return lyricChords(s.lyrics).join(' | ');
+  }
+
+  /** Plays a section's chords with its strum pattern at the song's tempo, repeats included. */
+  function playSection(song, s, barsEl, btn, shift = 0) {
+    const p = song.patterns.find((x) => x.id === s.patternId);
+    const steps = p ? parseStrum(p.text).map((v) => (v === 'x' ? '' : v)) : [];
+    const text = transposeFor(song, sectionChordText(s), shift);
+    playProgression(text, barsEl, btn, {
+      bpm: Math.max(30, Math.min(260, num(song.bpm, 90))),
+      eighths: eighthsPerBar(song),
+      steps: steps.some(Boolean) ? steps : null,
+      strum: 'beats',
+      repeat: s.repeat,
+      loop: false,
+      click: false,
+      shape: (name) => { const sh = shapeFor(song, name) || drillShape(name); return sh ? sh.frets : null; },
+      tuning: songSoundTuning(song),
+      capo: song.capo || 0,
+    });
+  }
+
+  function sectionPlayButton(song, s, barsEl, shift = 0) {
+    return h('button', { class: 'btn small section-play', type: 'button', title: 'Play this section at the song tempo', onclick: (e) => playSection(song, s, barsEl, e.currentTarget, shift) }, '▶ Play');
+  }
+
+  // ---------- transpose (sheet view) ----------
+  // The sheet can show a song in another key without changing it; "Save in this key"
+  // rewrites the song. sheetShift is in semitones and resets when another song opens.
+  let sheetShift = 0;
+
+  /** The song's key moved by shift half steps, spelled the usual way (Ebm, not D#m). */
+  function shiftedKey(song, shift) {
+    const k = (song.key || '').trim();
+    if (!k) return '';
+    const sharp = transposeText(k, shift, false);
+    return keyPrefersFlats(sharp) ? transposeText(k, shift, true) : sharp;
+  }
+
+  /** Transposes chord text for display. Chords are capo shapes, so their spelling
+   *  follows the shape key (the sounding key minus the capo). */
+  function transposeFor(song, text, shift) {
+    if (!shift) return text;
+    const k = (song.key || '').trim();
+    const flats = k ? keyPrefersFlats(transposeText(k, shift - (song.capo || 0), false)) === true : false;
+    return transposeText(text, shift, flats);
+  }
+
+  function transposeLyrics(song, text, shift) {
+    if (!shift) return text;
+    return (text || '').replace(/\[([^\]]+)\]/g, (m, c) => (isChord(c.trim()) ? '[' + transposeFor(song, c.trim(), shift) + ']' : m));
+  }
+
+  /** Capo that gives the transposed sound with the song's original shapes, or null. */
+  function capoHint(song, shift) {
+    const c = (song.capo || 0) + shift;
+    return c >= 0 && c <= 9 ? c : null;
+  }
+
+  function transposeBar(song) {
+    const set = (v) => { sheetShift = Math.max(-11, Math.min(11, v)); renderMain(); };
+    const key = song.key ? shiftedKey(song, sheetShift) : '';
+    return h('div', { class: 'seg transpose', title: 'Show the song in another key' },
+      h('button', { type: 'button', title: 'Down a half step', onclick: () => set(sheetShift - 1) }, '−'),
+      h('span', { class: 'transpose-label' }, sheetShift ? `${sheetShift > 0 ? '+' : ''}${sheetShift}${key ? ' · ' + key : ''}` : 'Transpose'),
+      h('button', { type: 'button', title: 'Up a half step', onclick: () => set(sheetShift + 1) }, '+'));
+  }
+
+  /** Banner on a transposed sheet: the capo alternative and a way to keep the new key. */
+  function transposeNote(song) {
+    if (!sheetShift) return null;
+    const c = capoHint(song, sheetShift);
+    const was = song.key ? ` from ${song.key}` : '';
+    return h('div', { class: 'banner transpose-note' },
+      h('span', null, `Showing ${sheetShift > 0 ? 'up' : 'down'} ${Math.abs(sheetShift)} half step${Math.abs(sheetShift) > 1 ? 's' : ''}${was}.`,
+        c != null && c !== (song.capo || 0) ? ` Same sound: the original shapes with ${c ? 'capo ' + c : 'no capo'}.` : ''),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn small', type: 'button', onclick: () => { sheetShift = 0; renderMain(); } }, 'Reset'),
+      h('button', { class: 'btn small primary', type: 'button', onclick: () => saveTransposed(song) }, 'Save in this key'));
+  }
+
+  function saveTransposed(song) {
+    const shift = sheetShift;
+    const drawn = Object.keys(song.chords).length;
+    askConfirm({
+      title: 'Save in this key?',
+      message: `Rewrite the chords of "${song.title || 'Untitled'}" ${shift > 0 ? 'up' : 'down'} ${Math.abs(shift)} half step${Math.abs(shift) > 1 ? 's' : ''}?` + (drawn ? ' Your own chord drawings are for the old chords, so they are removed.' : ''),
+      ok: 'Save', danger: false,
+    }, () => {
+      for (const sec of song.sections) {
+        sec.progression = transposeFor(song, sec.progression, shift);
+        sec.lyrics = transposeLyrics(song, sec.lyrics, shift);
+      }
+      if (song.key) song.key = shiftedKey(song, shift);
+      song.chords = {};
+      sheetShift = 0;
+      save();
+      renderAll();
+    });
+  }
+
+  // ---------- chords in lyrics ----------
+  /** Chord names written in brackets in lyrics: "[G]Hello [D/F#]there". */
+  function lyricChords(text) {
+    const out = [];
+    for (const m of (text || '').matchAll(/\[([^\]]+)\]/g)) if (isChord(m[1].trim())) out.push(m[1].trim());
+    return out;
+  }
+
+  /** Lyrics with [chord] marks drawn as chord names above the words. */
+  function lyricsView(text, play) {
+    if (!/\[[^\]]+\]/.test(text)) return h('pre', { class: 'sheet-lyrics' }, text);
+    return h('div', { class: 'sheet-lyrics chord-lyrics' }, text.split('\n').map((line) => {
+      if (!/\[[^\]]+\]/.test(line)) return h('div', { class: 'ly-line plain' }, line || '\u00a0');
+      const parts = line.split(/\[([^\]]+)\]/);
+      const segs = [];
+      if (parts[0]) segs.push(h('span', { class: 'ly-seg' }, h('span', { class: 'ly-chord' }, '\u00a0'), h('span', { class: 'ly-text' }, parts[0])));
+      for (let i = 1; i < parts.length; i += 2) {
+        const name = parts[i].trim();
+        const words = parts[i + 1] || '';
+        const chord = isChord(name) && play
+          ? h('button', { class: 'ly-chord playable', type: 'button', title: `Hear ${name}`, onclick: () => play(name) }, name)
+          : h('span', { class: 'ly-chord' }, name);
+        segs.push(h('span', { class: 'ly-seg' }, chord, h('span', { class: 'ly-text' }, words || '\u00a0')));
+      }
+      return h('div', { class: 'ly-line' }, segs);
+    }));
+  }
+
+  // ---------- sheet view ----------
+  function renderSheet(song) {
+    const cur = currentTrack(song);
+    const shift = sheetShift;
+    const names = [...new Set(songChordNames(song).map((n) => transposeFor(song, n, shift)))];
+    const written = song.patterns.filter((p) => parseStrum(p.text).some(Boolean));
+    const used = written.filter((p) => song.sections.some((s) => s.patternId === p.id));
+    const patterns = used.length ? used : written;
+    return h('article', { class: 'page sheet' },
+      h('header', { class: 'page-head' },
+        h('div', { class: 'page-title' },
+          h('h1', { class: 'title-text' }, song.title || 'Untitled'),
+          song.artist ? h('div', { class: 'by-line' }, 'by ', h('span', { class: 'artist-text' }, song.artist)) : null),
+        null),
+      infoBoard(song, false),
+      transposeNote(song),
+      song.sections.length
+        ? h('div', { class: 'structure' }, song.sections.map((s, i) => [i ? h('span', { class: 'arrow' }, '→') : null, h('span', { class: 'structure-item' }, (s.name || 'Section') + (s.repeat > 1 ? ` ×${s.repeat}` : ''))]))
+        : null,
+      song.links.length && songKind(song) !== 'mine'
+        ? h('section', { class: 'block' }, boxLabel('Listen & Learn', 'red'), h('div', { class: 'link-list' }, song.links.map((l) => linkCard(song, l, false))))
+        : null,
+      song.tones.length
+        ? h('section', { class: 'block' }, boxLabel('Tone', 'teal'), h('div', { class: 'tone-list' }, song.tones.map((t) => toneCard(song, t, false))))
+        : null,
+      song.tracks.length ? trackBar(song, false) : null,
+      cur ? renderTrackView(song, cur, false) : null,
+      !cur && names.length ? h('section', { class: 'block' }, boxLabel('Chords', 'green'), h('div', { class: 'chord-grid' }, names.map((n) => chordTile(song, n, false)))) : null,
+      !cur && patterns.length
+        ? h('section', { class: 'block' }, boxLabel('Strumming', 'blue'),
+            patterns.map((p) => h('div', { class: 'pattern sheet-pattern' }, h('div', { class: 'sheet-pattern-name' }, p.name || 'Pattern'), arrowRow(p.text))))
+        : null,
+      !cur && song.sections.length
+        ? h('section', { class: 'block' }, boxLabel('Song', 'pink'),
+            song.sections.map((s) => {
+              const p = song.patterns.find((x) => x.id === s.patternId);
+              const bars = barsView(transposeFor(song, s.progression, shift), (c) => playChordName(song, c));
+              const lyrics = s.lyrics ? lyricsView(transposeLyrics(song, s.lyrics, shift), (c) => playChordName(song, c)) : null;
+              const hasChords = chordsIn(s.progression).length || lyricChords(s.lyrics).length;
+              return h('div', { class: 'sheet-section' },
+                h('div', { class: 'sheet-section-head' },
+                  h('h3', null, s.name || 'Section'),
+                  hasChords ? sectionPlayButton(song, s, chordsIn(s.progression).length ? bars : lyrics || bars, shift) : null,
+                  s.repeat > 1 ? h('span', { class: 'times' }, `×${s.repeat}`) : null,
+                  p ? h('span', { class: 'sheet-strum' }, p.name ? p.name + ' ' : '', miniStrum(song, p)) : null,
+                  (() => { const t = song.tones.find((x) => x.id === s.toneId); return t ? h('span', { class: 'chip tone-chip ' + t.kind }, `tone: ${t.name || 'Tone'}`) : null; })()),
+                chordsIn(s.progression).length || !lyricChords(s.lyrics).length ? bars : null,
+                lyrics);
+            }))
+        : null,
+      song.notes ? h('section', { class: 'block' }, boxLabel(songKind(song) === 'mine' ? 'Ideas' : 'Notes', 'purple'), h('p', { class: 'sheet-notes' }, song.notes)) : null);
+  }
+
+  // ---------- song actions ----------
+  function selectSong(id) {
+    if (id !== currentId) sheetShift = 0;
+    stopPattern();
+    closeModal();
+    if (tab !== 'songs') {
+      tab = 'songs';
+      renderTabs();
+    }
+    currentId = id;
+    persist();
+    renderAll();
+    $('#main').scrollTop = 0;
+  }
+
+  // ---------- song kinds ----------
+  // A song lives in the Song library (songs by artists, preloaded or added by the
+  // user) or in My songs (the user's own songwriting). Preloaded songs stay in the library.
+  const KIND_INFO = {
+    mine: { label: 'My own song', group: 'My songs' },
+    library: { label: 'Song library', group: 'Song library' },
+  };
+  const songKind = (s) => (isStarter(s) ? 'library' : s.kind);
+
+  /** Two-way switch between Song library and My own song. */
+  function kindSeg(value, onPick) {
+    return h('div', { class: 'seg kind-pick' }, ['library', 'mine'].map((k) => h('button', {
+      type: 'button', class: (value === k ? 'active ' : '') + k, onclick: () => onPick(k),
+    }, KIND_INFO[k].label)));
+  }
+
+  /** In the editor, under the by-line: where the song lives (not for preloaded songs). */
+  function kindRow(song) {
+    if (isStarter(song)) return null;
+    return h('div', { class: 'kind-row' }, kindSeg(song.kind, (k) => {
+      if (song.kind === k) return;
+      song.kind = k;
+      save();
+      renderSongList();
+      renderMain();
+    }));
+  }
+
+  // ---------- genres ----------
+  const GENRE_OTHER = '__other';
+  const CUSTOM_GENRE = '__custom';
+
+  /** Built-in, user-added and in-use genres, A–Z. */
+  function allGenres() {
+    return uniqueSorted([...GENRES, ...library.genres, ...songs.map((s) => s.genre)]);
+  }
+
+  /** Genre picker: Other (no genre) on top, genres A–Z, then "+ Custom genre…". */
+  function genreSelect(song) {
+    const sel = h('select', { class: 'info-select genre-select', 'aria-label': 'Genre' });
+    const fill = () => {
+      sel.replaceChildren(
+        h('option', { value: '' }, 'Other'),
+        ...allGenres().map((g) => h('option', { value: g }, g)),
+        h('option', { value: CUSTOM_GENRE }, '+ Custom genre…'));
+      sel.value = song.genre.trim();
+    };
+    fill();
+    sel.addEventListener('change', () => {
+      if (sel.value !== CUSTOM_GENRE) {
+        song.genre = sel.value;
+        save();
+        renderSongList();
+        return;
+      }
+      sel.value = song.genre.trim();
+      addCustomGenre((g) => { song.genre = g; save(); renderSongList(); fill(); });
+    });
+    return sel;
+  }
+
+  /** Asks for a new genre name, saves it with the user's genres and passes it to done. */
+  function addCustomGenre(done) {
+    const input = h('input', { class: 'modal-input', placeholder: 'e.g. Shoegaze', autocomplete: 'off' });
+    const msg = h('p', { class: 'hint' });
+    const add = () => {
+      const name = input.value.trim();
+      if (!name) { msg.textContent = 'Type a genre name.'; input.focus(); return; }
+      const existing = allGenres().find((g) => g.toLowerCase() === name.toLowerCase());
+      if (!existing) {
+        library.genres.push(name);
+        saveLibrary();
+      }
+      closeModal();
+      done(existing || name);
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+    openModal('Custom genre',
+      h('div', { class: 'modal-body cover-form' }, h('label', null, 'Genre', input), msg),
+      [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: add }, 'Add genre')]);
+    setTimeout(() => input.focus(), 0);
+  }
+
+  function blankSong(fields) {
+    const s = normalizeSong(Object.assign({ title: '', patterns: [{ name: 'Strum', text: '' }] }, fields));
+    s.sections.push({ id: uid(), name: 'Verse', progression: '', patternId: s.patterns[0].id, repeat: 1, lyrics: '' });
+    return s;
+  }
+
+  /** Adds a song: to the Song library (default) or as the user's own song. */
+  function newSong(kind = 'library') {
+    let pick = kind;
+    const title = h('input', { class: 'modal-input', placeholder: 'Song title', autocomplete: 'off' });
+    const artist = h('input', { class: 'modal-input', placeholder: 'Artist', autocomplete: 'off' });
+    const artistField = h('label', null, 'Artist', artist);
+    const msg = h('p', { class: 'hint' });
+    const segWrap = h('div');
+    const drawSeg = () => {
+      segWrap.replaceChildren(kindSeg(pick, (k) => { pick = k; drawSeg(); }));
+      artist.placeholder = pick === 'mine' ? 'You or your band (optional)' : 'Artist';
+    };
+    drawSeg();
+    const create = () => {
+      if (!title.value.trim()) { msg.textContent = 'Add the song title.'; title.focus(); return; }
+      const s = blankSong({ kind: pick, title: title.value.trim(), artist: artist.value.trim() });
+      // Clear search and filters so the new song shows in the sidebar.
+      for (const id of ['#search', '#filter-artist', '#filter-genre', '#filter-guitar']) $(id).value = '';
+      songs.push(s);
+      closeModal();
+      tab = 'songs';
+      renderTabs();
+      view = 'edit';
+      selectSong(s.id);
+    };
+    for (const el of [title, artist]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
+    openModal('Add song',
+      h('div', { class: 'modal-body cover-form' }, segWrap, h('label', null, 'Title', title), artistField, msg),
+      [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: create }, 'Add song')]);
+    setTimeout(() => title.focus(), 0);
+  }
+
+  function deleteSong(song) {
+    askConfirm({ title: 'Delete song?', message: `Delete "${song.title || 'Untitled'}"? This cannot be undone.` }, () => {
+      stopPattern();
+      // Open the song next to it in the sidebar's order, in the same group when possible.
+      const group = sortByTitle(songs.filter((s) => songKind(s) === songKind(song)));
+      const at = group.indexOf(song);
+      const next = group[at + 1] || group[at - 1] || sortByTitle(songs.filter((s) => s !== song))[0];
+      songs = songs.filter((s) => s !== song);
+      currentId = next ? next.id : null;
+      persist();
+      renderAll();
+    });
+  }
+
+  function printSheet() {
+    if (view !== 'sheet') {
+      view = 'sheet';
+      renderMain();
+    }
+    setTimeout(() => window.print(), 80);
+  }
+
+  // ---------- small shared helpers ----------
+  const sortByTitle = (list) =>
+    [...list].sort((a, b) => (a.title || 'Untitled').localeCompare(b.title || 'Untitled', undefined, { sensitivity: 'base' }));
+  const isStarter = (s) => s.id.startsWith('starter-');
+
+  function toast(text) {
+    const t = h('div', { class: 'toast', role: 'status' }, text);
+    document.body.append(t);
+    requestAnimationFrame(() => t.classList.add('show'));
+    setTimeout(() => {
+      t.classList.remove('show');
+      setTimeout(() => t.remove(), 300);
+    }, 2200);
+  }
+
+  /** Buttons that open songs. items: [{ song, label }] */
+  /**
+   * One small "N songs ▾" button that opens a scrolling list, so a chord used
+   * by hundreds of songs still takes one line. items: [{ song, detail }]
+   */
+  function songLinks(items, empty) {
+    if (!items.length) return empty ? [h('span', { class: 'muted' }, empty)] : [];
+    const n = new Set(items.map((x) => x.song.id)).size;
+    const btn = h('button', {
+      class: 'used-toggle', type: 'button', 'aria-expanded': 'false', 'aria-haspopup': 'true',
+      onclick: (e) => { e.stopPropagation(); toggleSongPopover(btn, items); },
+    }, `${n} song${n === 1 ? '' : 's'}`, h('span', { class: 'caret' }, '▾'));
+    return [btn];
+  }
+
+  let openPop = null;
+  function closePopover() {
+    if (!openPop) return;
+    openPop._owner.setAttribute('aria-expanded', 'false');
+    openPop.remove();
+    openPop = null;
+  }
+
+  function toggleSongPopover(btn, items) {
+    const same = openPop && openPop._owner === btn;
+    closePopover();
+    if (same) return;
+    const list = h('div', { class: 'pop-list' });
+    const draw = (q) => {
+      const shown = items.filter((x) => !q || `${x.song.title} ${x.song.artist} ${x.detail || ''}`.toLowerCase().includes(q));
+      list.replaceChildren(...(shown.length
+        ? shown.map((x) => h('button', { class: 'pop-item', type: 'button', onclick: () => { closePopover(); openSong(x.song.id); } },
+            h('span', { class: 'pop-title' }, x.song.title || 'Untitled'),
+            h('span', { class: 'pop-sub' }, x.detail || x.song.artist || '')))
+        : [h('div', { class: 'pop-empty' }, 'No matches')]));
+    };
+    const search = items.length > 6
+      ? h('input', { class: 'pop-search', type: 'search', placeholder: 'Filter songs…', oninput: (e) => draw(e.target.value.trim().toLowerCase()) })
+      : null;
+    const pop = h('div', { class: 'popover' }, search, list);
+    draw('');
+    document.body.append(pop);
+    const r = btn.getBoundingClientRect();
+    pop.style.left = `${Math.min(window.innerWidth - pop.offsetWidth - 8, Math.max(8, r.left + r.width / 2 - pop.offsetWidth / 2))}px`;
+    if (r.bottom + pop.offsetHeight + 8 > window.innerHeight) pop.style.top = `${Math.max(8, r.top - pop.offsetHeight - 6)}px`;
+    else pop.style.top = `${r.bottom + 6}px`;
+    pop._owner = btn;
+    openPop = pop;
+    btn.setAttribute('aria-expanded', 'true');
+    if (search) search.focus();
+  }
+
+  /** Grid that shows the first few items and a "Show all" button. */
+  const expanded = new Set();
+  function limitedGrid(key, cls, items, render, limit = 12) {
+    const grid = h('div', { class: cls });
+    const all = expanded.has(key) || items.length <= limit + 2;
+    for (const it of all ? items : items.slice(0, limit)) grid.append(render(it));
+    if (all) return grid;
+    return h('div', null, grid,
+      h('button', { class: 'btn small show-all', type: 'button', onclick: (e) => { expanded.add(key); e.currentTarget.parentNode.replaceWith(limitedGrid(key, cls, items, render, limit)); } },
+        `Show all ${items.length}`));
+  }
+
+  function hubHead(title, hint, ...actions) {
+    return h('header', { class: 'hub-head' },
+      h('h1', { class: 'title-text' }, title),
+      actions.length ? h('div', { class: 'hub-actions' }, actions) : null);
+  }
+
+  // ---------- metronome ----------
+  const metro = { timer: null, raf: null, next: 0, beat: 0, queue: [], taps: [] };
+
+  const metroSong = () => (tab === 'songs' ? current() : null);
+
+  function metroBpm() {
+    const s = metroSong();
+    return Math.max(20, Math.min(300, num(s ? s.bpm : prefs.hubBpm, 100)));
+  }
+
+  function metroBeats() {
+    const s = metroSong();
+    if (!s) return 4;
+    const [n, d] = s.timeSig.split('/').map(Number);
+    return d === 8 && n % 3 === 0 && n > 3 ? n / 3 : n;
+  }
+
+  function setBpm(v) {
+    v = Math.round(Math.max(20, Math.min(300, v)));
+    const s = metroSong();
+    if (s) {
+      s.bpm = v;
+      save();
+    } else {
+      prefs.hubBpm = v;
+      savePrefs();
+    }
+    syncBpmInputs(null);
+  }
+
+  function syncBpmInputs(except) {
+    document.querySelectorAll('.metro-bpm').forEach((el) => {
+      if (el !== except) el.value = metroBpm();
+    });
+  }
+
+  function metroTick() {
+    const ctx = audio.ctx;
+    const beats = metroBeats();
+    const dur = 60 / metroBpm();
+    while (metro.next < ctx.currentTime + 0.12) {
+      const b = metro.beat % beats;
+      clickSound(metro.next, b === 0);
+      metro.queue.push({ t: metro.next, b });
+      metro.next += dur;
+      metro.beat++;
+    }
+  }
+
+  function metroDraw() {
+    let cur = null;
+    while (metro.queue.length && metro.queue[0].t <= audio.ctx.currentTime) cur = metro.queue.shift();
+    if (cur) document.querySelectorAll('.metro-dots').forEach((c) => [...c.children].forEach((d, i) => d.classList.toggle('lit', i === cur.b)));
+    metro.raf = requestAnimationFrame(metroDraw);
+  }
+
+  function startMetro() {
+    stopPattern();
+    const ctx = ac();
+    ctx.resume();
+    Object.assign(metro, { next: ctx.currentTime + 0.06, beat: 0, queue: [] });
+    metro.timer = setInterval(metroTick, 25);
+    metroTick();
+    metro.raf = requestAnimationFrame(metroDraw);
+    updateMetroButtons();
+  }
+
+  function stopMetro() {
+    clearInterval(metro.timer);
+    cancelAnimationFrame(metro.raf);
+    metro.timer = null;
+    metro.queue = [];
+    document.querySelectorAll('.metro-dot.lit').forEach((d) => d.classList.remove('lit'));
+    updateMetroButtons();
+  }
+
+  function updateMetroButtons() {
+    document.querySelectorAll('.metro-play').forEach((b) => {
+      b.textContent = metro.timer ? '■' : '▶';
+      b.classList.toggle('on', !!metro.timer);
+    });
+  }
+
+  function tapTempo() {
+    const now = performance.now();
+    metro.taps = metro.taps.filter((t) => now - t < 2500);
+    metro.taps.push(now);
+    if (metro.taps.length < 2) return;
+    const gaps = [];
+    for (let i = 1; i < metro.taps.length; i++) gaps.push(metro.taps[i] - metro.taps[i - 1]);
+    const recent = gaps.slice(-4);
+    setBpm(60000 / (recent.reduce((a, b) => a + b, 0) / recent.length));
+  }
+
+  function metronomeWidget(song) {
+    return h('div', { class: 'metro' },
+      h('button', {
+        class: 'metro-play' + (metro.timer ? ' on' : ''), type: 'button', title: 'Start or stop the metronome',
+        onclick: () => (metro.timer ? stopMetro() : startMetro()),
+      }, metro.timer ? '■' : '▶'),
+      h('input', {
+        class: 'metro-bpm', type: 'number', min: 20, max: 300, value: metroBpm(),
+        title: song ? "This song's tempo" : 'Tempo', onchange: (e) => setBpm(num(e.target.value, 100)),
+      }),
+      h('span', { class: 'tool-label' }, 'bpm'),
+      h('span', { class: 'metro-dots' }, Array.from({ length: metroBeats() }, (_, i) => h('span', { class: 'metro-dot' + (i === 0 ? ' first' : '') }))),
+      h('button', { class: 'btn small dark', type: 'button', title: 'Tap along with the song to set the tempo', onclick: tapTempo }, 'Tap'));
+  }
+
+  // ---------- listen & learn ----------
+  const enc = encodeURIComponent;
+  const SEARCHES = [
+    { label: '▶ Guitar lesson', title: 'Search YouTube for a lesson', url: (q) => `https://www.youtube.com/results?search_query=${enc(q + ' guitar lesson')}` },
+    { label: '▶ YouTube', title: 'Search YouTube for the song', url: (q) => `https://www.youtube.com/results?search_query=${enc(q)}` },
+    { label: '♫ Spotify', title: 'Search Spotify', url: (q) => `https://open.spotify.com/search/${enc(q)}` },
+    { label: 'Chords & tabs', title: 'Search Ultimate Guitar', url: (q) => `https://www.ultimate-guitar.com/search.php?search_type=title&value=${enc(q)}` },
+  ];
+
+  function parseStart(t) {
+    if (!t) return 0;
+    if (/^\d+$/.test(t)) return +t;
+    const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(t);
+    return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0;
+  }
+
+  /** Works out what a pasted link points to. Returns null for things that are not links. */
+  function parseMedia(raw) {
+    const text = (raw || '').trim();
+    const uri = /^spotify:(track|album|playlist|artist|episode|show):([A-Za-z0-9]{22})$/.exec(text);
+    if (uri) return { kind: 'spotify', type: uri[1], id: uri[2], href: `https://open.spotify.com/${uri[1]}/${uri[2]}` };
+    let u;
+    try {
+      u = new URL(/^[a-z]+:/i.test(text) ? text : 'https://' + text);
+    } catch (e) {
+      return null;
+    }
+    if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+    const host = u.hostname.replace(/^(www|m|music)\./, '');
+    let id = null;
+    if (host === 'youtu.be') id = u.pathname.split('/')[1];
+    else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      if (u.pathname === '/watch') id = u.searchParams.get('v');
+      else {
+        const m = /^\/(?:shorts|embed|live|v)\/([^/?#]+)/.exec(u.pathname);
+        if (m) id = m[1];
+      }
+    }
+    if (id && /^[A-Za-z0-9_-]{11}$/.test(id)) {
+      return { kind: 'youtube', id, start: parseStart(u.searchParams.get('t') || u.searchParams.get('start')), href: u.href };
+    }
+    if (host === 'open.spotify.com') {
+      const m = /^\/(?:intl-[a-z-]+\/)?(?:embed\/)?(track|album|playlist|artist|episode|show)\/([A-Za-z0-9]{22})/.exec(u.pathname);
+      if (m) return { kind: 'spotify', type: m[1], id: m[2], href: u.href };
+    }
+    return { kind: 'link', host, href: u.href };
+  }
+
+  function defaultLinkLabel(m) {
+    if (m.kind === 'youtube') return 'YouTube video';
+    if (m.kind === 'spotify') return 'Spotify ' + m.type;
+    return m.host;
+  }
+
+  function mediaEmbed(m, label) {
+    if (m.kind === 'youtube') {
+      // YouTube refuses to play inside a page opened from a file (error 153), so link out instead.
+      if (location.protocol === 'file:') {
+        return h('a', {
+          class: 'embed yt-fallback', target: '_blank', rel: 'noopener noreferrer', title: 'Watch on YouTube',
+          href: `https://www.youtube.com/watch?v=${m.id}${m.start ? `&t=${m.start}s` : ''}`,
+        }, h('img', { src: `https://i.ytimg.com/vi/${m.id}/hqdefault.jpg`, alt: '' }), h('span', { class: 'yt-play' }, '▶'));
+      }
+      return h('div', { class: 'embed yt' }, h('iframe', {
+        src: `https://www.youtube.com/embed/${m.id}?rel=0${m.start ? `&start=${m.start}` : ''}`,
+        title: label || 'YouTube video', loading: 'lazy', allowfullscreen: true,
+        allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
+        referrerpolicy: 'strict-origin-when-cross-origin',
+      }));
+    }
+    if (m.kind === 'spotify') {
+      const tall = m.type !== 'track' && m.type !== 'episode';
+      return h('div', { class: 'embed sp' }, h('iframe', {
+        src: `https://open.spotify.com/embed/${m.type}/${m.id}`, height: tall ? 352 : 152,
+        title: label || 'Spotify player', loading: 'lazy',
+        allow: 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture',
+      }));
+    }
+    return null;
+  }
+
+  function linkCard(song, link, editable) {
+    const m = parseMedia(link.url);
+    // A track or episode player is a short bar, so it gets its own full-width row.
+    const bar = m && m.kind === 'spotify' && (m.type === 'track' || m.type === 'episode');
+    return h('div', { class: 'link-card' + (m && m.kind !== 'link' ? ' media' : '') + (bar ? ' wide' : '') },
+      m ? mediaEmbed(m, link.label) : null,
+      h('div', { class: 'link-row' },
+        editable
+          ? h('input', { class: 'link-label', value: link.label, placeholder: 'Label', oninput: (e) => { link.label = e.target.value; save(); } })
+          : h('span', { class: 'link-label' }, link.label || (m ? defaultLinkLabel(m) : link.url)),
+        m ? h('a', { class: 'link-open', href: m.href, target: '_blank', rel: 'noopener noreferrer', title: m.href }, 'open ↗') : null,
+        iconBtn('✎', 'Edit link', false, () => editLink(song, link)),
+        editable ? iconBtn('✕', 'Remove link', false, () => { song.links = song.links.filter((x) => x !== link); save(); renderLinksCard(song); }) : null));
+  }
+
+  /** Change a link's name or address, or remove it. Works from the sheet and the editor. */
+  function editLink(song, link) {
+    const label = h('input', { class: 'modal-input', value: link.label, placeholder: 'Name, like Guitar lesson', autocomplete: 'off' });
+    const url = h('input', { class: 'modal-input', value: link.url, placeholder: 'Paste a YouTube, Spotify, or any link', autocomplete: 'off', spellcheck: false });
+    const msg = h('p', { class: 'hint' });
+    const redraw = () => { if ($('#links-card')) renderLinksCard(song); else renderMain(); };
+    const saveIt = () => {
+      const m = parseMedia(url.value);
+      if (!m) { msg.textContent = "That doesn't look like a link."; url.focus(); return; }
+      link.url = m.href;
+      link.label = label.value.trim() || defaultLinkLabel(m);
+      save();
+      closeModal();
+      redraw();
+    };
+    for (const el of [label, url]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveIt(); });
+    openModal('Edit link',
+      h('div', { class: 'modal-body cover-form' }, h('label', null, 'Name', label), h('label', null, 'Link', url), msg),
+      [h('button', { class: 'btn danger', type: 'button', onclick: () => { song.links = song.links.filter((x) => x !== link); save(); closeModal(); redraw(); } }, 'Remove'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'),
+        h('button', { class: 'btn primary', type: 'button', onclick: saveIt }, 'Save')]);
+    setTimeout(() => url.select(), 0);
+  }
+
+  function fileModeBanner(song) {
+    if (location.protocol !== 'file:') return null;
+    if (!song.links.some((l) => (parseMedia(l.url) || {}).kind === 'youtube')) return null;
+    return h('div', { class: 'banner' },
+      h('b', null, 'YouTube videos can only play inside the app when it runs from start.command. '),
+      'Double-click start.command in the app folder, then ',
+      h('button', { class: 'btn small', type: 'button', onclick: moveToServer }, 'move my songs there'),
+      '. Until then, the thumbnails open on YouTube.');
+  }
+
+  function renderLinksCard(song) {
+    const card = $('#links-card');
+    if (!card) return;
+    card.innerHTML = '';
+    const q = [song.title, song.artist].filter(Boolean).join(' ');
+    const msg = h('span', { class: 'hint' });
+    const input = h('input', {
+      class: 'link-input', placeholder: 'Paste a YouTube, Spotify, or any link', spellcheck: false,
+      onkeydown: (e) => { if (e.key === 'Enter') add(); },
+    });
+    function add() {
+      const m = parseMedia(input.value);
+      if (!m) {
+        msg.textContent = "That doesn't look like a link.";
+        return;
+      }
+      song.links.push({ id: uid(), url: m.href, label: defaultLinkLabel(m) });
+      save();
+      renderLinksCard(song);
+    }
+    const parts = [
+      blockHead('Listen & Learn', 'red', null),
+      h('div', { class: 'search-row' },
+        h('span', { class: 'search-label' }, 'Look it up:'),
+        SEARCHES.map((x) => h('a', { class: 'btn small', href: q ? x.url(q) : null, target: '_blank', rel: 'noopener noreferrer', title: q ? x.title : 'Add a title first' }, x.label))),
+      h('div', { class: 'link-add' }, input, h('button', { class: 'btn small', type: 'button', onclick: add }, '+ Add link'), msg),
+      fileModeBanner(song),
+      song.links.length ? h('div', { class: 'link-list' }, song.links.map((l) => linkCard(song, l, true))) : null,
+    ];
+    card.append(...parts.filter(Boolean)); // DOM append would print "null" for empty slots
+  }
+
+  // ---------- backup ----------
+  /** Downloads songs, library and settings as one JSON file. */
+  function downloadBackup() {
+    const data = { app: 'six-string-notebook', version: 1, savedAt: new Date().toISOString(), songs, library, prefs };
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: `six-string-notebook-backup-${new Date().toISOString().slice(0, 10)}.json` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('Backup downloaded. Keep the file somewhere safe.');
+  }
+
+  /** Reads a backup file and asks whether to replace everything or add its songs. */
+  function restoreBackup(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      let d;
+      try { d = JSON.parse(reader.result); } catch (e) { d = null; }
+      if (!d || !['six-string-notebook', 'songtracker'].includes(d.app) || !Array.isArray(d.songs)) {
+        toast(`That file is not a ${APP_NAME} backup.`);
+        return;
+      }
+      const incoming = d.songs.map(normalizeSong);
+      const when = d.savedAt ? new Date(d.savedAt).toLocaleDateString() : 'an unknown date';
+      const finish = (replace) => {
+        closeModal();
+        const lib = normalizeLibrary(d.library);
+        if (replace) {
+          songs = incoming;
+          library = lib;
+          if (d.prefs && typeof d.prefs === 'object') Object.assign(prefs, d.prefs);
+        } else {
+          mergeById(songs, incoming);
+          for (const k of ['chords', 'progressions', 'tunings']) mergeById(library[k], lib[k]);
+          library.genres = uniqueSorted([...library.genres, ...lib.genres]);
+        }
+        if (!current() && songs.length) currentId = songs[0].id;
+        persist();
+        saveLibrary();
+        savePrefs();
+        renderAll();
+        toast(`Restored ${incoming.length} song${incoming.length === 1 ? '' : 's'} from ${when}.`);
+      };
+      openModal('Restore backup',
+        h('div', { class: 'modal-body' }, h('p', { class: 'confirm-text' }, `This backup from ${when} has ${incoming.length} song${incoming.length === 1 ? '' : 's'}. Replace everything in the app with it, or add its songs to the ones here?`)),
+        [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'),
+          h('button', { class: 'btn', type: 'button', onclick: () => finish(false) }, 'Add to mine'),
+          h('button', { class: 'btn danger solid', type: 'button', onclick: () => finish(true) }, 'Replace all')]);
+    };
+    reader.readAsText(file);
+  }
+
+  // Copies everything to the copy of the app served by start.command.
+  function moveToServer() {
+    const payload = JSON.stringify({ songs, library, seeded: prefs.seeded || [], currentId });
+    const b64 = btoa(unescape(encodeURIComponent(payload)));
+    window.open(`${SERVER_URL}#transfer=${b64}`, '_blank');
+  }
+
+  function receiveTransfer() {
+    const m = /^#transfer=(.+)$/.exec(location.hash);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    try {
+      const d = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+      const incoming = (d.songs || []).map(normalizeSong);
+      const extra = songs.filter((s) => !isStarter(s) && !incoming.some((x) => x.id === s.id));
+      const finish = (replace) => {
+        if (replace) songs = incoming;
+        else mergeById(songs, incoming);
+        if (d.library) library = normalizeLibrary(d.library);
+        prefs.seeded = [...new Set([...(prefs.seeded || []), ...(d.seeded || [])])];
+        prefs.librarySeeded = true;
+        savePrefs();
+        if (d.currentId && songs.some((s) => s.id === d.currentId)) currentId = d.currentId;
+        if (!current() && songs.length) currentId = songs[0].id;
+        persist();
+        localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
+        renderAll();
+        setTimeout(() => toast(`Moved ${incoming.length} songs here. Use this window from now on.`), 300);
+      };
+      if (!extra.length) finish(true);
+      else {
+        // Runs after the first render, so the question shows over the app.
+        setTimeout(() => askConfirm({
+          title: 'Moving songs',
+          message: `This window already has ${songs.length} songs. Replace them with the ${incoming.length} songs you moved, or keep both sets?`,
+          ok: 'Replace', cancel: 'Keep both', danger: false,
+        }, () => finish(true), () => finish(false)), 0);
+      }
+    } catch (e) {
+      toast('Could not move songs: ' + e.message);
+    }
+  }
+
+  // ---------- home ----------
+  function songCard(s) {
+    const pcs = parseTuning(s.tuning);
+    const tname = pcs ? tuningNameFor(pcs) || tuningLabel(pcs) : s.tuning;
+    const chips = [GUITAR_TYPES[s.instrument], s.tracks.length && `${s.tracks.length + 1} tracks`, s.key && `key ${s.key}`, s.capo > 0 && `capo ${s.capo}`, tname && tname !== 'Standard' && tname, s.genre].filter(Boolean);
+    return h('button', { class: 'song-card kind-' + songKind(s), type: 'button', onclick: () => openSong(s.id) },
+      h('span', { class: 'song-card-title' }, s.title || 'Untitled'),
+      h('span', { class: 'song-card-artist' }, s.artist ? `by ${s.artist}` : ' '),
+      h('span', { class: 'song-card-chips' }, chips.map((t) => h('span', { class: 'chip' }, t))));
+  }
+
+  function renderHome() {
+    const mine = songs.filter((s) => songKind(s) === 'mine');
+    const starters = songs.filter((s) => songKind(s) === 'library');
+    const recent = [...songs].sort((a, b) => b.updated - a.updated).slice(0, 4);
+    // Totals: everything each hub shows, not only what the user created.
+    const tuningList = allTunings();
+    const chordNames = new Set(allSongChords().map((c) => canonicalChord(c.name)));
+    for (const c of library.chords) chordNames.add(canonicalChord(c.name));
+    const chordTotal = chordNames.size;
+    const tile = (t, title, count, color) =>
+      h('button', { class: `home-tile ${color}`, type: 'button', onclick: () => { focusTuning = null; setTab(t); } },
+        h('span', { class: 'home-tile-title' }, title),
+        h('span', { class: 'home-tile-count' }, String(count)));
+    const genres = new Map();
+    for (const s of sortByTitle(starters)) {
+      const g = s.genre || 'Other';
+      if (!genres.has(g)) genres.set(g, []);
+      genres.get(g).push(s);
+    }
+    return h('article', { class: 'page hub' },
+      hubHead(APP_NAME),
+      h('div', { class: 'home-tiles' },
+        tile('chords', 'Chord Book', chordTotal, 'green'),
+        tile('progressions', 'Progressions', library.progressions.length, 'pink'),
+        tile('tunings', 'Tunings', tuningList.length, 'blue'),
+        tile('scales', 'Scales', SCALES.length, 'teal'),
+        tile('warmups', 'Warm-ups', WARMUPS.length + 1, 'orange')),
+      recent.length ? h('section', { class: 'block' }, boxLabel('Recent', 'orange'), h('div', { class: 'song-cards' }, recent.map(songCard))) : null,
+      h('section', { class: 'block' },
+        boxLabel('My songs', 'purple'),
+        mine.length ? limitedGrid('home-mine', 'song-cards', sortByTitle(mine), songCard, 12) : h('p', { class: 'muted' }, 'Songs you write show up here.')),
+      starters.length
+        ? h('section', { class: 'block' }, boxLabel('Song Library', 'red'),
+            // Genre headings only help when genres hold several songs; otherwise one grid
+            // (each card already shows its genre as a chip).
+            [...genres.values()].some((list) => list.length > 2)
+              ? [...genres].sort(([a], [b]) => (a === 'Other' ? -1 : b === 'Other' ? 1 : a.localeCompare(b))).map(([g, list]) => h('div', { class: 'genre-group' }, h('h3', { class: 'genre-title' }, g), limitedGrid('home-genre-' + g, 'song-cards', list, songCard, 9)))
+              : limitedGrid('home-library', 'song-cards', sortByTitle(starters), songCard, 12))
+        : null);
+  }
+
+  // ---------- chord book ----------
+  function songsUsingChord(name) {
+    const can = canonicalChord(name);
+    return sortByTitle(songs.filter((s) => s.sections.some((sec) => chordsIn(sec.progression).some((c) => canonicalChord(c) === can))))
+      .map((song) => ({ song }));
+  }
+
+  function allSongChords() {
+    const map = new Map();
+    for (const s of songs) {
+      for (const name of songChordNames(s)) {
+        const can = canonicalChord(name);
+        if (!map.has(can)) map.set(can, { name, song: s });
+      }
+    }
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function chordCardBody(name, shape, onclick) {
+    const svg = chordSVG(shape ? shape.frets : [-1, -1, -1, -1, -1, -1], {
+      baseFret: shape && shape.baseFret,
+      roots: shape ? (Array.isArray(shape.roots) ? shape.roots : autoRoots(name, shape.frets)) : [],
+      unknown: !shape,
+      scale: 1.35,
+    });
+    const tile = h(onclick ? 'button' : 'div', { class: 'chord-tile', type: onclick ? 'button' : null, title: onclick ? `Edit ${name}` : null, onclick },
+      h('div', { class: 'chord-name' }, name || '?'),
+      h('div', { class: 'chord-diagram', html: svg }),
+      shape ? h('div', { class: 'chord-frets' }, shape.frets.map((f) => (f < 0 ? 'x' : f)).join(' ')) : null);
+    return h('div', { class: 'chord-wrap' }, tile, shape ? playButton(() => playFrets(shape.frets), `Hear ${name || 'chord'}`) : null);
+  }
+
+  function editBookChord(c) {
+    chordEditor({
+      title: c ? c.name || 'Chord' : 'New chord',
+      name: c ? c.name : '',
+      lockName: false,
+      existing: c,
+      tuningText: '',
+      onSave: (n, shape) => {
+        if (c) Object.assign(c, { name: n }, shape);
+        else library.chords.push({ id: uid(), name: n, ...shape });
+        saveLibrary();
+        renderMain();
+      },
+      remove: c ? { label: 'Delete', run: () => { library.chords = library.chords.filter((x) => x !== c); saveLibrary(); renderMain(); } } : null,
+    });
+  }
+
+  let bookQuery = '';
+  function renderChordBook() {
+    const page = h('article', { class: 'page hub' });
+    appendAll(page, hubHead('Chord Book', 'Chords you like. Each one lists the songs that use it.',
+      h('button', { class: 'btn small', type: 'button', onclick: () => editBookChord(null) }, '+ Add chord')));
+    const mine = h('div', { class: 'book-grid' });
+    if (!library.chords.length) mine.append(h('p', { class: 'muted' }, 'Nothing saved yet. Add a chord, or tap ♡ Save on a chord below.'));
+    for (const c of library.chords) {
+      mine.append(h('div', { class: 'book-card' },
+        chordCardBody(c.name, c, () => editBookChord(c)),
+        h('div', { class: 'used-in' }, songLinks(songsUsingChord(c.name), 'Not in any song yet'))));
+    }
+    appendAll(page, h('section', { class: 'block' }, boxLabel('My chords', 'green'), mine));
+
+    const songChordCard = (x) => {
+      const shape = shapeFor(x.song, x.name);
+      const saved = library.chords.some((c) => canonicalChord(c.name) === canonicalChord(x.name));
+      return h('div', { class: 'book-card' },
+        chordCardBody(x.name, shape, null),
+        h('button', {
+          class: 'btn small' + (saved ? ' active' : ''), type: 'button', disabled: saved || !shape,
+          onclick: () => {
+            addToBook(x.name, {
+              frets: shape.frets.slice(),
+              baseFret: shape.baseFret || autoBaseFret(shape.frets),
+              roots: shape.custom && Array.isArray(shape.roots) ? shape.roots.slice() : undefined,
+            });
+            renderMain();
+          },
+        }, saved ? '♥ Saved' : '♡ Save'),
+        h('div', { class: 'used-in' }, songLinks(songsUsingChord(x.name), '')));
+    };
+    const everyChord = allSongChords();
+    const holder = h('div');
+    const drawFromSongs = () => {
+      const q = bookQuery.trim().toLowerCase();
+      const list = q ? everyChord.filter((x) => x.name.toLowerCase().includes(q)) : everyChord;
+      holder.replaceChildren(list.length
+        ? limitedGrid('book-from-songs', 'book-grid', list, songChordCard, q ? 1000 : 16)
+        : h('p', { class: 'muted' }, 'No chords match.'));
+    };
+    drawFromSongs();
+    const filter = h('input', {
+      class: 'book-filter', type: 'search', placeholder: 'Find a chord…', value: bookQuery,
+      oninput: (e) => { bookQuery = e.target.value; drawFromSongs(); },
+    });
+    appendAll(page, h('section', { class: 'block' },
+      blockHead('From your songs', 'blue', `${everyChord.length} different chord${everyChord.length === 1 ? '' : 's'} across your songs.`, filter),
+      holder));
+    return page;
+  }
+
+  // ---------- progressions ----------
+  function saveSectionProgression(song, s) {
+    if (!chordSeq(s.progression).length) {
+      toast('Add some chords to this section first');
+      return;
+    }
+    if (library.progressions.some((p) => p.text.trim() === s.progression.trim())) {
+      toast('That progression is already saved');
+      return;
+    }
+    library.progressions.unshift({ id: uid(), name: `${song.title || 'Untitled'} – ${s.name || 'Section'}`, text: s.progression, key: song.key, notes: '' });
+    saveLibrary();
+    toast('Saved to Progressions');
+  }
+
+  function progUsedIn(p) {
+    const hits = [];
+    for (const s of sortByTitle(songs)) {
+      for (const sec of s.sections) {
+        const m = findProgression(p.text, sec.progression);
+        if (m) hits.push({ song: s, detail: `${sec.name || 'section'}${m.shift ? ` · starts on ${PREFERRED_NAMES[m.start]}` : ''}` });
+      }
+    }
+    const enough = chordSeq(p.text).length >= 2;
+    return [h('span', { class: 'used-label' }, 'Heard in'), ...songLinks(hits, enough ? 'No songs with this progression yet.' : 'Add two or more chords to find songs that use it.')];
+  }
+
+  // ---------- progression playback ----------
+  // Strums a progression bar by bar. Chords in one bar share it equally.
+  const PROG_STRUMS = [
+    ['once', 'One strum per chord'],
+    ['beats', 'Every beat (D D D D)'],
+    ['pop', 'Pop strum (D DU UDU)'],
+    ['eighths', 'Eighths (DUDUDUDU)'],
+  ];
+
+  /** Schedules one strum of `frets` at time `when` into `out`; up strums go high to low and softer. */
+  function strumInto(out, frets, when, up, tuning = STANDARD_TUNING, capo = 0) {
+    const ctx = ac();
+    const order = up ? [5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5];
+    const g = ctx.createGain();
+    g.gain.value = up ? 0.55 : 0.85;
+    g.connect(out);
+    let k = 0;
+    for (const i of order) {
+      if (frets[i] < 0) continue;
+      if (up && k >= 4) break; // upstrokes catch only the higher strings
+      const src = ctx.createBufferSource();
+      src.buffer = pluckBuffer(openMidi(i, tuning[i]) + capo + frets[i]);
+      src.connect(g);
+      src.start(when + k * (up ? 0.018 : 0.025));
+      k++;
+    }
+  }
+
+  /** Strum symbols for one bar: one character per eighth note. */
+  function barStrums(style, beats) {
+    const n = beats * 2;
+    if (style === 'beats') return Array.from({ length: n }, (_, i) => (i % 2 ? ' ' : 'D')).join('');
+    if (style === 'eighths') return Array.from({ length: n }, (_, i) => (i % 2 ? 'U' : 'D')).join('');
+    if (style === 'pop') return 'D DU UDU'.repeat(2).slice(0, n);
+    return 'D' + ' '.repeat(n - 1);
+  }
+
+  function playProgression(text, barsEl, btn, cfg) {
+    const wasThis = tuningPlay.btn === btn;
+    stopTuningPlay();
+    if (wasThis) return;
+    const rows = parseProgression(text);
+    const bars = rows.flat().map((bar) => bar.filter((c) => isChord(c)));
+    if (!bars.some((b) => b.length)) { toast('Write some chords first, like G | D | Em | C'); return; }
+    const ctx = ac();
+    ctx.resume();
+    const out = ctx.createGain();
+    out.gain.value = 0.3;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 4200;
+    out.connect(lp).connect(audio.master);
+    const buttons = [...barsEl.querySelectorAll('.bar-chord, button.ly-chord')];
+    Object.assign(tuningPlay, { out, timers: [], pills: buttons, btn, label: btn.innerHTML });
+    btn.classList.add('playing');
+    btn.innerHTML = '■ Stop';
+    const shape = cfg.shape || ((name) => { const sh = drillShape(name); return sh ? sh.frets : null; });
+    const tuning = cfg.tuning || STANDARD_TUNING;
+    const capo = cfg.capo || 0;
+    const perBar = cfg.eighths || cfg.beats * 2;
+    // One symbol per eighth note: 'D', 'U' or '' (rest). A song's own pattern is
+    // repeated or cut to fill the bar.
+    const strums = cfg.steps
+      ? Array.from({ length: perBar }, (_, i) => cfg.steps[i % cfg.steps.length])
+      : [...barStrums(cfg.strum, perBar / 2)].map((c) => (c === ' ' ? '' : c));
+    const once = !cfg.steps && cfg.strum === 'once';
+    const perCopy = bars.reduce((n, b) => n + b.length, 0);
+    const playBars = Array.from({ length: Math.max(1, cfg.repeat || 1) }, () => bars).flat();
+    const pass = (t0) => {
+      const eighth = 30 / cfg.bpm;
+      let t = t0, btnIndex = 0;
+      for (const bar of playBars) {
+        if (cfg.click) for (let b = 0; b < perBar / 2; b++) clickSound(t + b * 2 * eighth, b === 0);
+        bar.forEach((name, ci) => {
+          const startE = Math.round((ci * perBar) / bar.length);
+          const endE = Math.round(((ci + 1) * perBar) / bar.length);
+          const frets = shape(name);
+          const el = buttons.length === perCopy ? buttons[btnIndex++ % perCopy] : null;
+          const at = (t + startE * eighth - ctx.currentTime) * 1000;
+          if (el) tuningPlay.timers.push(setTimeout(() => el.classList.add('ringing'), at), setTimeout(() => el.classList.remove('ringing'), at + (endE - startE) * eighth * 1000));
+          if (!frets) return;
+          if (once) { strumInto(out, frets, t + startE * eighth, false, tuning, capo); return; }
+          for (let e = startE; e < endE; e++) {
+            // a new chord always gets a downstroke on its first eighth
+            const sym = e === startE && !strums[e] ? 'D' : strums[e];
+            if (sym === 'D' || sym === 'U') strumInto(out, frets, t + e * eighth, sym === 'U', tuning, capo);
+          }
+        });
+        t += perBar * eighth;
+      }
+      tuningPlay.timers.push(setTimeout(() => {
+        if (tuningPlay.out !== out) return;
+        if (cfg.loop) pass(t);
+        else tuningPlay.timers.push(setTimeout(() => { if (tuningPlay.out === out) stopTuningPlay(); }, 1500));
+      }, Math.max(0, (t - ctx.currentTime - 0.25) * 1000)));
+    };
+    pass(ctx.currentTime + 0.1);
+  }
+
+  function progPlayRow(p, barsHolder) {
+    prefs.progPlay = prefs.progPlay || {};
+    const cfg = Object.assign({ bpm: 90, beats: 4, strum: 'pop', loop: true, click: true }, prefs.progPlay[p.id] || {});
+    const save = () => { prefs.progPlay[p.id] = cfg; savePrefs(); };
+    const bpmIn = h('input', { class: 'speed-bpm', type: 'number', min: 30, max: 240, value: cfg.bpm, onchange: (e) => { cfg.bpm = Math.max(30, Math.min(240, num(e.target.value, 90))); e.target.value = cfg.bpm; save(); } });
+    const setTo = (v) => { cfg.bpm = Math.max(30, Math.min(240, v)); bpmIn.value = cfg.bpm; save(); };
+    return h('div', { class: 'speed-row compact prog-play' },
+      h('button', { class: 'btn small play-scale', type: 'button', onclick: (e) => playProgression(p.text, barsHolder, e.currentTarget, cfg) }, '▶ Play'),
+      h('span', { class: 'speed-group' },
+        h('button', { class: 'btn small', type: 'button', title: 'Slower', onclick: () => setTo(cfg.bpm - 5) }, '−'),
+        bpmIn, h('span', { class: 'tool-label' }, 'bpm'),
+        h('button', { class: 'btn small', type: 'button', title: 'Faster', onclick: () => setTo(cfg.bpm + 5) }, '+')),
+      h('select', { class: 'btn small scale-select', value: String(cfg.beats), title: 'Beats in each bar', onchange: (e) => { cfg.beats = +e.target.value; save(); } },
+        [[4, '4 beats a bar'], [3, '3 beats a bar'], [2, '2 beats a bar']].map(([v, l]) => h('option', { value: String(v) }, l))),
+      h('select', { class: 'btn small scale-select', value: cfg.strum, onchange: (e) => { cfg.strum = e.target.value; save(); } },
+        PROG_STRUMS.map(([v, l]) => h('option', { value: v }, l))),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.loop, onchange: (e) => { cfg.loop = e.target.checked; save(); } }), ' loop'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.click, onchange: (e) => { cfg.click = e.target.checked; save(); } }), ' click'));
+  }
+
+  function progCard(p) {
+    const bars = h('div', { class: 'bars-wrap' });
+    const roman = h('div', { class: 'roman' });
+    const used = h('div', { class: 'used-in' });
+    const refresh = () => {
+      if (tuningPlay.pills.length && tuningPlay.pills[0] && bars.contains(tuningPlay.pills[0])) stopTuningPlay(); // text changed under the player
+      bars.replaceChildren(barsView(p.text, (c) => playChordName(null, c)));
+      roman.textContent = romanNumerals(p.text, p.key);
+      used.replaceChildren(...progUsedIn(p));
+    };
+    const songSel = h('select', {
+      class: 'mini-select',
+      onchange: (e) => {
+        const s = songs.find((x) => x.id === e.target.value);
+        e.target.value = '';
+        if (!s) return;
+        s.sections.push({ id: uid(), name: p.name || 'Progression', progression: p.text, patternId: (s.patterns[0] && s.patterns[0].id) || '', repeat: 1, lyrics: '' });
+        s.updated = Date.now();
+        persist();
+        toast(`Added to ${s.title || 'Untitled'}`);
+        refresh();
+      },
+    }, h('option', { value: '' }, 'Add to a song…'), sortByTitle(songs).map((s) => h('option', { value: s.id }, s.title || 'Untitled')));
+    const el = h('div', { class: 'section prog-card', 'data-prog': p.id },
+      h('div', { class: 'section-head' },
+        h('input', { class: 'section-name prog-name', value: p.name, placeholder: 'Name', oninput: (e) => { p.name = e.target.value; saveLibrary(); } }),
+        h('label', { class: 'strum-label' }, 'key ',
+          h('input', { class: 'key-input', list: 'key-names', value: p.key, placeholder: 'G', oninput: (e) => { p.key = e.target.value; saveLibrary(); refresh(); } })),
+        songSel,
+        h('span', { class: 'spacer' }),
+        iconBtn('✕', 'Delete progression', false, () => {
+          askConfirm({ need: !!p.text.trim(), title: 'Delete progression?', message: `Delete "${p.name || 'this progression'}"?` }, () => {
+            library.progressions = library.progressions.filter((x) => x !== p);
+            saveLibrary();
+            renderMain();
+          });
+        })),
+      h('div', { class: 'section-body' },
+        h('div', { class: 'col' },
+          h('textarea', { class: 'progression', rows: 2, spellcheck: false, placeholder: 'G | D | Em | C', value: p.text, oninput: (e) => { p.text = e.target.value; saveLibrary(); refresh(); } }),
+          bars,
+          roman,
+          progPlayRow(p, bars)),
+        h('div', { class: 'col' },
+          h('textarea', { class: 'lyrics', rows: 2, placeholder: 'Notes', value: p.notes, oninput: (e) => { p.notes = e.target.value; saveLibrary(); } }),
+          used)));
+    refresh();
+    return el;
+  }
+
+  function renderProgressions() {
+    const page = h('article', { class: 'page hub' });
+    appendAll(page, hubHead('Progressions', 'Chord progressions you like. Each one lists the songs that use it, in any key.',
+      h('button', {
+        class: 'btn small', type: 'button',
+        onclick: () => {
+          const p = { id: uid(), name: 'New progression', text: '', key: '', notes: '' };
+          library.progressions.unshift(p);
+          saveLibrary();
+          renderMain();
+          const ta = document.querySelector(`[data-prog="${p.id}"] .progression`);
+          if (ta) ta.focus();
+        },
+      }, '+ Add progression')));
+    const list = h('div', { class: 'section-list' });
+    if (!library.progressions.length) list.append(h('p', { class: 'muted' }, 'Nothing saved yet. Add one here, or tap ♡ on a song section.'));
+    for (const p of library.progressions) list.append(progCard(p));
+    appendAll(page, h('section', { class: 'block' }, list));
+    return page;
+  }
+
+  // ---------- tunings ----------
+  /** Known tunings plus any found in songs, each with the songs that use it. */
+  function allTunings() {
+    const list = TUNINGS.map((t) => ({ id: 'preset:' + tuningKey(t.name), name: t.name, notes: t.notes, info: t.info, songs: [] }));
+    for (const t of library.tunings) list.push({ id: t.id, name: t.name || tuningLabel(t.notes), notes: t.notes, custom: t, songs: [] });
+    const byNotes = new Map();
+    for (const t of list) if (!byNotes.has(t.notes.join())) byNotes.set(t.notes.join(), t);
+    for (const s of songs) {
+      const pcs = parseTuning(s.tuning);
+      if (pcs) {
+        let t = byNotes.get(pcs.join());
+        if (!t) {
+          t = { id: 'auto:' + pcs.join(), name: tuningLabel(pcs), notes: pcs, songs: [] };
+          list.push(t);
+          byNotes.set(pcs.join(), t);
+        }
+        t.songs.push(s);
+      } else {
+        const id = 'text:' + tuningKey(s.tuning);
+        let t = list.find((x) => x.id === id);
+        if (!t) {
+          t = { id, name: s.tuning.trim(), notes: null, songs: [] };
+          list.push(t);
+        }
+        t.songs.push(s);
+      }
+    }
+    return list;
+  }
+
+  function goToTuning(song) {
+    const t = allTunings().find((x) => x.songs.includes(song));
+    focusTuning = t ? t.id : null;
+    setTab('tunings');
+  }
+
+  function tuningCard(t) {
+    return h('div', { class: 'tuning-card' + (t.id === focusTuning ? ' focus' : '') },
+      h('div', { class: 'tuning-head' },
+        h('h3', null, t.name),
+        t.songs.length ? h('span', { class: 'count-badge' }, `${t.songs.length} song${t.songs.length === 1 ? '' : 's'}`) : null,
+        h('span', { class: 'spacer' }),
+        t.custom ? iconBtn('✕', 'Delete this tuning', false, () => { library.tunings = library.tunings.filter((x) => x !== t.custom); saveLibrary(); renderMain(); }) : null),
+      t.notes
+        ? (() => {
+            const pills = t.notes.map((p, i) => h('button', {
+              class: 'tstring' + (p !== STANDARD_TUNING[i] ? ' changed' : ''), type: 'button', title: `Play string ${6 - i}`,
+              onclick: () => playString(t.notes, i),
+            }, PREFERRED_NAMES[p]));
+            return h('div', { class: 'tuning-strings' }, pills,
+              playButton((btn) => playTuning(t.notes, pills, btn), 'Play each string, then all together'));
+          })()
+        : h('p', { class: 'hint' }, "Can't read these notes. Write the tuning as six notes, like D A D G B E."),
+      t.info ? h('p', { class: 'hint' }, t.info) : null,
+      h('div', { class: 'used-in' }, songLinks(sortByTitle(t.songs).map((song) => ({ song })), 'No songs yet')));
+  }
+
+  function renderTunings() {
+    const onlyUsed = !!prefs.onlyUsedTunings;
+    const page = h('article', { class: 'page hub' });
+    const nameIn = h('input', { class: 'tuning-new-name', placeholder: 'Name, e.g. Open Cmaj7' });
+    const notesIn = h('input', { class: 'tuning-new-notes', placeholder: 'Six notes, low to high: C G C G B E', spellcheck: false });
+    const msg = h('span', { class: 'hint' });
+    const addTuning = () => {
+      const text = notesIn.value.trim();
+      if (!/^(?:[A-Ga-g][#b]?[\s,\-]*){6}$/.test(text)) {
+        msg.textContent = 'Write six notes, low string first.';
+        return;
+      }
+      const pcs = parseTuning(text);
+      library.tunings.push({ id: uid(), name: nameIn.value.trim() || tuningLabel(pcs), notes: pcs });
+      saveLibrary();
+      renderMain();
+    };
+    appendAll(page, hubHead('Tunings', 'Every tuning, with the songs that use it. Strings that differ from standard are highlighted.',
+      h('label', { class: 'check' },
+        h('input', { type: 'checkbox', checked: onlyUsed, onchange: (e) => { prefs.onlyUsedTunings = e.target.checked; savePrefs(); renderMain(); } }),
+        ' only tunings in my songs')));
+    const grid = h('div', { class: 'tuning-grid' });
+    for (const t of allTunings()) if (!onlyUsed || t.songs.length) grid.append(tuningCard(t));
+    appendAll(page, 
+      h('section', { class: 'block' }, boxLabel('Tuner', 'green'), renderTunerCard()),
+      h('section', { class: 'block' }, grid),
+      h('section', { class: 'block' }, boxLabel('Add a tuning', 'purple'),
+        h('div', { class: 'link-add' }, nameIn, notesIn, h('button', { class: 'btn small', type: 'button', onclick: addTuning }, '+ Add'), msg)));
+    return page;
+  }
+
+  // ---------- tuning playback ----------
+  // Only one tuning plays at a time. Clicking play again (or another tuning) stops
+  // the one that is playing instead of stacking a second copy on top of it.
+  const tuningPlay = { out: null, timers: [], pills: [], btn: null, label: '' };
+
+  function stopTuningPlay() {
+    const tp = tuningPlay;
+    if (tp.out) {
+      const ctx = ac();
+      tp.out.gain.cancelScheduledValues(ctx.currentTime);
+      tp.out.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+      const old = tp.out;
+      setTimeout(() => old.disconnect(), 300);
+    }
+    tp.timers.forEach(clearTimeout);
+    tp.pills.forEach((p) => p && p.classList.remove('ringing'));
+    if (tp.btn) {
+      tp.btn.classList.remove('playing');
+      if (tp.label) tp.btn.innerHTML = tp.label;
+    }
+    Object.assign(tp, { out: null, timers: [], pills: [], btn: null, label: '' });
+  }
+
+  /**
+   * Plays each open string low to high, then strums them all together.
+   * btn is the button that started it: it shows a stop square while playing.
+   */
+  function playTuning(notes, pills, btn) {
+    const wasThisOne = btn && tuningPlay.btn === btn;
+    stopTuningPlay();
+    if (wasThisOne) return; // second click on a playing button = stop
+    const ctx = ac();
+    ctx.resume();
+    const out = ctx.createGain();
+    out.gain.value = 0.32;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 4200;
+    out.connect(lp).connect(audio.master);
+    const tp = tuningPlay;
+    tp.out = out;
+    tp.pills = pills || [];
+    if (btn) {
+      tp.btn = btn;
+      tp.label = btn.innerHTML;
+      btn.classList.add('playing');
+      btn.innerHTML = btn.classList.contains('chord-play')
+        ? '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1" fill="currentColor"/></svg>'
+        : '■ Stop';
+    }
+    const t0 = ctx.currentTime + 0.05;
+    const gap = 0.55;
+    const later = (ms, fn) => tp.timers.push(setTimeout(fn, ms));
+    const pluck = (i, when) => {
+      const src = ctx.createBufferSource();
+      src.buffer = pluckBuffer(openMidi(i, notes[i]));
+      src.connect(out);
+      src.start(when);
+      const pill = tp.pills[i];
+      if (pill) {
+        const at = (when - ctx.currentTime) * 1000;
+        later(at, () => pill.classList.add('ringing'));
+        later(at + 420, () => pill.classList.remove('ringing'));
+      }
+    };
+    notes.forEach((_, i) => pluck(i, t0 + i * gap));
+    const strum = t0 + notes.length * gap + 0.35;
+    notes.forEach((_, i) => pluck(i, strum + i * 0.035));
+    // let the strum ring, then reset the button
+    later((strum - ctx.currentTime + 2.6) * 1000, () => { if (tuningPlay.out === out) stopTuningPlay(); });
+  }
+
+  function playString(notes, i) {
+    stopTuningPlay();
+    const f = [-1, -1, -1, -1, -1, -1];
+    f[i] = 0;
+    playFrets(f, notes);
+  }
+
+  // ---------- tuner ----------
+  // Reads the microphone, finds the pitch with the YIN method, and shows how far
+  // the note is from the nearest string of the chosen tuning.
+  const tuner = { stream: null, ctx: null, analyser: null, buf: null, raf: 0, last: 0, history: [], lock: -1 };
+  const midiFreq = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+  function detectPitch(x, sr) {
+    let rms = 0;
+    for (let i = 0; i < x.length; i++) rms += x[i] * x[i];
+    if (Math.sqrt(rms / x.length) < 0.008) return null; // too quiet
+    const minLag = Math.floor(sr / 1100);
+    const maxLag = Math.min(Math.floor(sr / 55), Math.floor(x.length / 2));
+    const w = x.length - maxLag;
+    const d = new Float32Array(maxLag + 1);
+    for (let tau = 1; tau <= maxLag; tau++) {
+      let sum = 0;
+      for (let i = 0; i < w; i++) { const v = x[i] - x[i + tau]; sum += v * v; }
+      d[tau] = sum;
+    }
+    // cumulative mean normalized difference
+    let run = 0;
+    d[0] = 1;
+    for (let tau = 1; tau <= maxLag; tau++) { run += d[tau]; d[tau] = run ? d[tau] * tau / run : 1; }
+    let tau = -1;
+    for (let t = minLag; t <= maxLag; t++) {
+      if (d[t] < 0.15) { while (t + 1 <= maxLag && d[t + 1] < d[t]) t++; tau = t; break; }
+    }
+    if (tau < 0) return null;
+    const a = d[tau - 1], b = d[tau], c = tau + 1 <= maxLag ? d[tau + 1] : b;
+    const shift = (a - 2 * b + c) ? (a - c) / (2 * (a - 2 * b + c)) : 0;
+    return sr / (tau + shift);
+  }
+
+  function stopTuner() {
+    cancelAnimationFrame(tuner.raf);
+    if (tuner.stream) tuner.stream.getTracks().forEach((t) => t.stop());
+    if (tuner.ctx) tuner.ctx.close();
+    tuner.stream = tuner.ctx = tuner.analyser = null;
+    tuner.history = [];
+  }
+
+  function tunerTuningOptions() {
+    return allTunings().filter((t) => t.notes);
+  }
+
+  function renderTunerCard() {
+    const list = tunerTuningOptions();
+    let chosen = list.find((t) => t.id === focusTuning) || list.find((t) => t.id === prefs.tunerTuning) || list[0];
+    const midis = () => chosen.notes.map((p, i) => openMidi(i, p));
+
+    const noteEl = h('div', { class: 'tuner-note' }, '–');
+    const centsEl = h('div', { class: 'tuner-cents' }, 'Play one string');
+    const needle = h('div', { class: 'tuner-needle' });
+    const meter = h('div', { class: 'tuner-meter' },
+      h('div', { class: 'tuner-zone' }), needle,
+      h('span', { class: 'tuner-tick l' }, '♭'), h('span', { class: 'tuner-tick r' }, '♯'));
+    const status = h('p', { class: 'hint tuner-status' }, 'The tuner listens through your microphone. Nothing is recorded or saved.');
+    const strings = h('div', { class: 'tuner-strings' });
+    const drawStrings = () => {
+      strings.replaceChildren(...chosen.notes.map((p, i) => h('button', {
+        class: 'tstring tuner-string' + (tuner.lock === i ? ' locked' : ''), type: 'button',
+        title: 'Hear this string and tune only to it. Click again for auto.',
+        onclick: () => { tuner.lock = tuner.lock === i ? -1 : i; playString(chosen.notes, i); drawStrings(); },
+      }, PREFERRED_NAMES[p], h('small', null, String(6 - i)))));
+    };
+    drawStrings();
+
+    const startBtn = h('button', { class: 'btn', type: 'button' }, '🎤 Start tuner');
+    const sel = h('select', {
+      class: 'mini-select', value: chosen.id,
+      onchange: (e) => { chosen = list.find((t) => t.id === e.target.value) || chosen; prefs.tunerTuning = chosen.id; savePrefs(); tuner.lock = -1; drawStrings(); },
+    }, list.map((t) => h('option', { value: t.id }, `${t.name} (${t.notes.map((p) => PREFERRED_NAMES[p]).join(' ')})`)));
+
+    const show = (freq) => {
+      if (!freq) { needle.style.left = '50%'; card.classList.remove('in-tune'); return; }
+      const m = 69 + 12 * Math.log2(freq / 440);
+      const ms = midis();
+      let idx = tuner.lock;
+      if (idx < 0) { idx = 0; ms.forEach((x, i) => { if (Math.abs(x - m) < Math.abs(ms[idx] - m)) idx = i; }); }
+      const target = ms[idx];
+      const cents = Math.round((m - target) * 100);
+      const clamped = Math.max(-50, Math.min(50, cents));
+      needle.style.left = (50 + clamped) + '%';
+      const near = Math.round(m);
+      noteEl.textContent = NOTE_NAMES[((near % 12) + 12) % 12];
+      const inTune = Math.abs(cents) <= 5;
+      card.classList.toggle('in-tune', inTune);
+      centsEl.textContent = Math.abs(cents) > 300
+        ? `${freq.toFixed(1)} Hz · far from string ${6 - idx} (${PREFERRED_NAMES[chosen.notes[idx]]})`
+        : inTune ? `In tune · string ${6 - idx} ${PREFERRED_NAMES[chosen.notes[idx]]}`
+        : `${cents > 0 ? '+' : ''}${cents}¢ · tune ${cents > 0 ? 'down' : 'up'} to ${PREFERRED_NAMES[chosen.notes[idx]]} (string ${6 - idx})`;
+      [...strings.children].forEach((b, i) => b.classList.toggle('target', i === idx));
+    };
+
+    const loop = (now) => {
+      if (!card.isConnected) { stopTuner(); return; }
+      tuner.raf = requestAnimationFrame(loop);
+      if (now - tuner.last < 45) return;
+      tuner.last = now;
+      tuner.analyser.getFloatTimeDomainData(tuner.buf);
+      const f = detectPitch(tuner.buf, tuner.ctx.sampleRate);
+      if (f && f > 55 && f < 1100) {
+        tuner.history.push(f);
+        if (tuner.history.length > 5) tuner.history.shift();
+        const sorted = [...tuner.history].sort((a, b) => a - b);
+        show(sorted[Math.floor(sorted.length / 2)]);
+      } else if (!f) {
+        tuner.history = [];
+      }
+    };
+
+    startBtn.onclick = async () => {
+      if (tuner.stream) { stopTuner(); startBtn.textContent = '🎤 Start tuner'; noteEl.textContent = '–'; centsEl.textContent = 'Play one string'; show(null); return; }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        status.textContent = "This browser can't use the microphone here. Open the app with start.command (localhost) in Chrome.";
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        tuner.stream = stream;
+        tuner.ctx = new Ctx();
+        const srcNode = tuner.ctx.createMediaStreamSource(stream);
+        tuner.analyser = tuner.ctx.createAnalyser();
+        tuner.analyser.fftSize = 4096;
+        tuner.buf = new Float32Array(tuner.analyser.fftSize);
+        srcNode.connect(tuner.analyser);
+        startBtn.textContent = '■ Stop tuner';
+        status.textContent = 'Listening… pluck one string and let it ring.';
+        tuner.raf = requestAnimationFrame(loop);
+      } catch (err) {
+        status.textContent = 'Microphone blocked. Allow mic access for this page in the browser, then try again.';
+      }
+    };
+
+    const card = h('div', { class: 'tuner-card' },
+      h('div', { class: 'tuner-top' }, startBtn, h('label', { class: 'strum-label' }, 'tuning ', sel),
+        h('button', { class: 'btn small ghost', type: 'button', onclick: (e) => playTuning(chosen.notes, [...strings.children], e.currentTarget) }, '▶ Play all strings')),
+      h('div', { class: 'tuner-display' }, noteEl, meter, centsEl),
+      strings,
+      status);
+    return card;
+  }
+
+  // ---------- scales ----------
+  // A fretboard map of any scale in any key, with playback, the chords that
+  // belong to the key, and the songs written in that key.
+  const SCALES = [
+    { id: 'major', name: 'Major (Ionian)', steps: [0, 2, 4, 5, 7, 9, 11], quality: '', use: 'The happy, bright sound. Melodies and solos over major-key songs.' },
+    { id: 'minor', name: 'Natural minor (Aeolian)', steps: [0, 2, 3, 5, 7, 8, 10], quality: 'm', use: 'The sad, dark sound. Melodies and solos over minor-key songs.' },
+    { id: 'minor-pent', name: 'Minor pentatonic', steps: [0, 3, 5, 7, 10], quality: 'm', use: 'The rock and blues soloing scale. Five notes, hard to hit a wrong one. Start here.' },
+    { id: 'major-pent', name: 'Major pentatonic', steps: [0, 2, 4, 7, 9], quality: '', use: 'Sweet, country and pop leads over major-key songs.' },
+    { id: 'blues', name: 'Blues', steps: [0, 3, 5, 6, 7, 10], quality: 'm', use: 'Minor pentatonic plus the "blue note" (b5). Bend into it or pass through it.' },
+    { id: 'dorian', name: 'Dorian', steps: [0, 2, 3, 5, 7, 9, 10], quality: 'm', use: 'Minor with a brighter 6th. Funk, jazz and Santana-style leads.' },
+    { id: 'mixolydian', name: 'Mixolydian', steps: [0, 2, 4, 5, 7, 9, 10], quality: '', use: 'Major with a flat 7th. Classic rock and jam-band songs (Sweet Home Alabama lives here).' },
+    { id: 'harmonic-minor', name: 'Harmonic minor', steps: [0, 2, 3, 5, 7, 8, 11], quality: 'm', use: 'Minor with a raised 7th. Neoclassical, metal and Spanish sounds.' },
+    { id: 'phrygian', name: 'Phrygian', steps: [0, 1, 3, 5, 7, 8, 10], quality: 'm', use: 'Minor with a flat 2nd. Dark, flamenco and metal riffs.' },
+    { id: 'lydian', name: 'Lydian', steps: [0, 2, 4, 6, 7, 9, 11], quality: '', use: 'Major with a raised 4th. Dreamy, film-score sound.' },
+  ];
+  const INTERVALS = ['1', 'b2', '2', 'b3', '3', '4', 'b5', '5', 'b6', '6', 'b7', '7'];
+  const MAJOR_STEPS = [0, 2, 4, 5, 7, 9, 11];
+  const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
+  const FRETS = 15;
+
+  function scaleState() {
+    const st = Object.assign({ root: 9, type: 'minor-pent', tuning: 'preset:standard', labels: 'notes', pos: -1 }, prefs.scale || {});
+    if (!SCALES.some((x) => x.id === st.type)) st.type = 'minor-pent';
+    return st;
+  }
+
+  function setScale(patch) {
+    prefs.scale = Object.assign(scaleState(), patch);
+    savePrefs();
+    renderMain();
+  }
+
+  /** Opens the Scales tab on a song's key. */
+  function goToScale(song) {
+    const c = parseChord((song.key || '').trim().split(/\s+/)[0]);
+    if (c) {
+      const minor = /^m(?!aj)/.test(c.suffix);
+      prefs.scale = Object.assign(scaleState(), { root: c.root, type: minor ? 'minor-pent' : 'major-pent', pos: -1 });
+      if (song.tuning) {
+        const t = allTunings().find((x) => x.notes && x.songs.includes(song));
+        if (t) prefs.scale.tuning = t.id;
+      }
+      savePrefs();
+    }
+    focusTuning = null;
+    setTab('scales');
+  }
+
+  /** Triads built on each degree of a 7-note scale. */
+  function diatonicChords(root, steps, flats) {
+    if (steps.length !== 7) return [];
+    return steps.map((s, i) => {
+      const third = (steps[(i + 2) % 7] - s + 12) % 12;
+      const fifth = (steps[(i + 4) % 7] - s + 12) % 12;
+      const kind = third === 4 && fifth === 7 ? '' : third === 3 && fifth === 7 ? 'm' : third === 3 && fifth === 6 ? 'dim' : third === 4 && fifth === 8 ? 'aug' : '?';
+      const diff = s - MAJOR_STEPS[i];
+      let num = ROMAN[i];
+      if (kind === 'm' || kind === 'dim') num = num.toLowerCase();
+      num = (diff < 0 ? 'b' : diff > 0 ? '#' : '') + num + (kind === 'dim' ? '°' : kind === 'aug' ? '+' : '');
+      return { name: noteName(root + s, flats) + (kind === '?' ? '' : kind), num };
+    });
+  }
+
+  function songsInKey(root, quality) {
+    return songs.filter((s) => {
+      const c = parseChord((s.key || '').trim().split(/\s+/)[0]);
+      if (!c || c.root !== root) return false;
+      const minor = /^m(?!aj)/.test(c.suffix);
+      return quality === 'm' ? minor : !minor;
+    });
+  }
+
+  /** Fretboard from fret `from` to fret `to`; from 0 draws the nut and the open-string column. */
+  function fretboardSVG(cells, opts) {
+    const from = opts.from || 0, to = opts.to || FRETS;
+    const span = to - from;
+    const left = 64, top = 22, fw = span <= 8 ? 78 : 52, sh = 26, w = left + fw * span + 20, hgt = top + sh * 5 + 34;
+    const fx = (f) => left + (f - from) * fw; // x of a fret wire
+    const x = (f) => (f === 0 ? left - 24 : fx(f) - fw / 2);
+    const y = (s) => top + (5 - s) * sh; // high e on top, like tab
+    let svg = `<svg class="fretboard" viewBox="0 0 ${w} ${hgt}" width="${w}" height="${hgt}" role="img" aria-label="Fretboard">`;
+    for (const f of [3, 5, 7, 9, 15]) if (f > from && f <= to) svg += `<circle cx="${fx(f) - fw / 2}" cy="${top + sh * 2.5}" r="5" class="fb-inlay"/>`;
+    if (12 > from && 12 <= to) svg += `<circle cx="${fx(12) - fw / 2}" cy="${top + sh * 1.5}" r="5" class="fb-inlay"/><circle cx="${fx(12) - fw / 2}" cy="${top + sh * 3.5}" r="5" class="fb-inlay"/>`;
+    svg += from === 0
+      ? `<rect x="${left - 4}" y="${top - 2}" width="6" height="${sh * 5 + 4}" fill="#1b1b1d"/>`
+      : `<line x1="${left}" y1="${top}" x2="${left}" y2="${top + sh * 5}" class="fb-fret"/>`;
+    for (let f = from + 1; f <= to; f++) svg += `<line x1="${fx(f)}" y1="${top}" x2="${fx(f)}" y2="${top + sh * 5}" class="fb-fret"/>`;
+    for (let s = 0; s < 6; s++) svg += `<line x1="${left}" y1="${y(s)}" x2="${fx(to)}" y2="${y(s)}" class="fb-string" stroke-width="${1 + s * 0.25}"/>`;
+    for (let s = 0; s < 6; s++) svg += `<text x="4" y="${y(s) + 5}" class="fb-open">${opts.openNames[s]}</text>`;
+    for (let f = from + 1; f <= to; f++) svg += `<text x="${fx(f) - fw / 2}" y="${hgt - 6}" text-anchor="middle" class="fb-num">${f}</text>`;
+    for (const c of cells) {
+      svg += `<g class="fb-note${c.root ? ' root' : ''}${c.cls ? ' ' + c.cls : ''}" data-midi="${c.midi}" data-s="${c.s}" data-f="${c.f}">` +
+        `<circle cx="${x(c.f)}" cy="${y(c.s)}" r="11"/>` +
+        (c.label ? `<text x="${x(c.f)}" y="${y(c.s) + 4}" text-anchor="middle">${c.label}</text>` : '') + '</g>';
+    }
+    return svg + '</svg>';
+  }
+
+  // ---------- theory ----------
+  // Fretboard explorer (find a note, chord tones, every note), the circle of fifths,
+  // and intervals you can hear.
+  const CHORD_TYPES = [
+    { id: '', label: 'Major', steps: [0, 4, 7] },
+    { id: 'm', label: 'Minor', steps: [0, 3, 7] },
+    { id: '7', label: '7', steps: [0, 4, 7, 10] },
+    { id: 'maj7', label: 'Major 7', steps: [0, 4, 7, 11] },
+    { id: 'm7', label: 'Minor 7', steps: [0, 3, 7, 10] },
+    { id: 'sus2', label: 'Sus2', steps: [0, 2, 7] },
+    { id: 'sus4', label: 'Sus4', steps: [0, 5, 7] },
+    { id: 'add9', label: 'Add9', steps: [0, 2, 4, 7], names: { 2: '9' } },
+    { id: '6', label: '6', steps: [0, 4, 7, 9] },
+    { id: 'dim', label: 'Diminished', steps: [0, 3, 6] },
+    { id: 'aug', label: 'Augmented', steps: [0, 4, 8] },
+    { id: '5', label: 'Power chord (5)', steps: [0, 7] },
+  ];
+  const INTERVAL_INFO = [
+    [1, 'Minor 2nd', 'Jaws theme'],
+    [2, 'Major 2nd', 'Happy Birthday'],
+    [3, 'Minor 3rd', 'Greensleeves'],
+    [4, 'Major 3rd', 'When the Saints Go Marching In'],
+    [5, 'Perfect 4th', 'Here Comes the Bride'],
+    [6, 'Tritone', 'The Simpsons theme'],
+    [7, 'Perfect 5th', 'Twinkle Twinkle Little Star'],
+    [8, 'Minor 6th', 'The Entertainer'],
+    [9, 'Major 6th', 'My Bonnie Lies Over the Ocean'],
+    [10, 'Minor 7th', 'Star Trek theme'],
+    [11, 'Major 7th', 'Take On Me (chorus)'],
+    [12, 'Octave', 'Somewhere Over the Rainbow'],
+  ];
+  // Circle of fifths, clockwise from C: major roots and their relative minors.
+  const CIRCLE = [0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5];
+  const SHARP_ORDER = ['F#', 'C#', 'G#', 'D#', 'A#', 'E#', 'B#'];
+  const FLAT_ORDER = ['Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Cb', 'Fb'];
+  const circleFlats = (i) => i >= 7;
+  const circleName = (i) => (i === 6 ? 'F#/Gb' : noteName(CIRCLE[i], circleFlats(i)));
+
+  function theoryState() {
+    const st = Object.assign({ mode: 'find', notes: [4], root: 0, type: '', labels: 'notes', tuning: 'preset:standard', circle: 0 }, prefs.theory || {});
+    if (!Array.isArray(st.notes) || !st.notes.length) st.notes = [4];
+    return st;
+  }
+
+  /** Saves theory settings and redraws without losing the scroll position. */
+  function setTheory(patch) {
+    prefs.theory = Object.assign(theoryState(), patch);
+    savePrefs();
+    const main = $('#main');
+    const y = main.scrollTop;
+    renderMain();
+    main.scrollTop = y;
+  }
+
+  /** Twelve note buttons; label shows both spellings for sharps/flats. */
+  function notePicker(isOn, onPick) {
+    return h('div', { class: 'note-picker' }, Array.from({ length: 12 }, (_, pc) => {
+      const sharp = noteName(pc, false), flat = noteName(pc, true);
+      return h('button', { type: 'button', class: 'note-btn' + (isOn(pc) ? ' active' : ''), onclick: () => onPick(pc) }, sharp === flat ? sharp : `${sharp}/${flat}`);
+    }));
+  }
+
+  /** Two notes, one after the other, on the A string. */
+  function playInterval(n) {
+    stopTuningPlay();
+    const f = (fret) => [-1, fret, -1, -1, -1, -1];
+    playFrets(f(0));
+    setTimeout(() => playFrets(f(n)), 550);
+  }
+
+  function renderTheory() {
+    const st = theoryState();
+    const tunings = allTunings().filter((t) => t.notes);
+    const tuning = tunings.find((t) => t.id === st.tuning) || tunings[0];
+    const notes = tuning.notes;
+    const page = h('article', { class: 'page hub' });
+    appendAll(page, hubHead('Theory'));
+
+    // --- fretboard ---
+    const type = CHORD_TYPES.find((t) => t.id === st.type) || CHORD_TYPES[0];
+    const chordFlats = [5, 10, 3, 8, 1].includes(st.root);
+    const ivClass = (iv) => (iv === 0 ? 'iv-root' : iv === 3 || iv === 4 ? 'iv-third' : iv === 6 || iv === 7 || iv === 8 ? 'iv-fifth' : iv === 10 || iv === 11 ? 'iv-seventh' : 'iv-other');
+    const cells = [];
+    for (let sIdx = 0; sIdx < 6; sIdx++) {
+      for (let f = 0; f <= FRETS; f++) {
+        const pc = (notes[sIdx] + f) % 12;
+        const cell = { s: sIdx, f, midi: openMidi(sIdx, notes[sIdx]) + f };
+        if (st.mode === 'find') {
+          const k = st.notes.indexOf(pc);
+          if (k < 0) continue;
+          cells.push(Object.assign(cell, { label: noteName(pc, false), cls: 'pick-' + (k % 4) }));
+        } else if (st.mode === 'chord') {
+          const iv = (pc - st.root + 12) % 12;
+          if (!type.steps.includes(iv)) continue;
+          const ivName = (type.names && type.names[iv]) || (iv === 0 ? 'R' : INTERVALS[iv]);
+          cells.push(Object.assign(cell, { label: st.labels === 'notes' ? noteName(pc, chordFlats) : ivName, cls: ivClass(iv) }));
+        } else {
+          const natural = [0, 2, 4, 5, 7, 9, 11].includes(pc);
+          cells.push(Object.assign(cell, { label: noteName(pc, false), cls: natural ? 'natural' : 'accidental' }));
+        }
+      }
+    }
+    const board = h('div', { class: 'fretboard-wrap', html: fretboardSVG(cells, { from: 0, to: FRETS, openNames: notes.map((p) => noteName(p, false)) }) });
+    board.addEventListener('click', (e) => {
+      const g = e.target.closest('.fb-note');
+      if (!g) return;
+      stopTuningPlay();
+      const f = [-1, -1, -1, -1, -1, -1];
+      f[+g.dataset.s] = +g.dataset.f;
+      playFrets(f, notes);
+      g.classList.add('ringing');
+      setTimeout(() => g.classList.remove('ringing'), 350);
+    });
+    const modeSeg = h('div', { class: 'seg kind-pick' }, [['find', 'Find a note'], ['chord', 'Chord tones'], ['all', 'All notes']].map(([v, l]) =>
+      h('button', { type: 'button', class: st.mode === v ? 'active library' : '', onclick: () => setTheory({ mode: v }) }, l)));
+    const tuningSel = h('select', { class: 'btn small scale-select', value: tuning.id, onchange: (e) => setTheory({ tuning: e.target.value }) },
+      tunings.map((t) => h('option', { value: t.id }, t.name)));
+    const tips = {
+      find: 'Pick notes to see every place they live. A note repeats 12 frets up, and its octave sits two strings up and two frets over.',
+      chord: 'Every shape of a chord uses these notes. R names the chord, the 3rd makes it major or minor, the 5th adds power, the 7th adds color.',
+      all: 'Learn the dark notes first. Sharps and flats sit between them, except between B–C and E–F.',
+    };
+    const controls = st.mode === 'find'
+      ? notePicker((pc) => st.notes.includes(pc), (pc) => {
+          const has = st.notes.includes(pc);
+          const next = has ? st.notes.filter((x) => x !== pc) : [...st.notes, pc].slice(-4);
+          setTheory({ notes: next.length ? next : [pc] });
+        })
+      : st.mode === 'chord'
+        ? h('div', { class: 'theory-controls' },
+            notePicker((pc) => pc === st.root, (pc) => setTheory({ root: pc })),
+            h('div', { class: 'speed-row compact' },
+              h('select', { class: 'btn small scale-select', value: type.id, onchange: (e) => setTheory({ type: e.target.value }) }, CHORD_TYPES.map((t) => h('option', { value: t.id }, t.label))),
+              h('div', { class: 'seg kind-pick small-seg' }, [['notes', 'Note names'], ['intervals', 'Intervals']].map(([v, l]) =>
+                h('button', { type: 'button', class: st.labels === v ? 'active library' : '', onclick: () => setTheory({ labels: v }) }, l))),
+              h('span', { class: 'chord-tones' }, `${noteName(st.root, chordFlats)}${type.id}: ${type.steps.map((x) => noteName(st.root + x, chordFlats)).join(' · ')}`),
+              h('button', { class: 'btn small', type: 'button', onclick: () => playChordName(null, noteName(st.root, chordFlats) + type.id) }, '▶ Hear it')),
+            h('div', { class: 'iv-legend' }, [['iv-root', 'Root'], ['iv-third', '3rd'], ['iv-fifth', '5th'], ['iv-seventh', '7th'], ['iv-other', 'Other']]
+              .filter(([c]) => cells.some((x) => x.cls === c)).map(([c, l]) => h('span', { class: 'iv-key ' + c }, l))))
+        : null;
+    appendAll(page, h('section', { class: 'block' },
+      boxLabel('Fretboard', 'blue'),
+      h('div', { class: 'speed-row compact theory-top' }, modeSeg, tuningSel),
+      h('p', { class: 'hint theory-tip' }, tips[st.mode]),
+      controls,
+      board));
+
+    // --- circle of fifths ---
+    const sel = Math.max(0, Math.min(11, st.circle | 0));
+    const root = CIRCLE[sel];
+    const flats = circleFlats(sel);
+    const size = 340, cx = size / 2, cy = size / 2, rOut = 160, rMid = 112, rIn = 68;
+    const arc = (r1, r2, a0, a1) => {
+      const p = (r, a) => `${(cx + r * Math.sin(a)).toFixed(1)} ${(cy - r * Math.cos(a)).toFixed(1)}`;
+      return `M ${p(r1, a0)} A ${r1} ${r1} 0 0 1 ${p(r1, a1)} L ${p(r2, a1)} A ${r2} ${r2} 0 0 0 ${p(r2, a0)} Z`;
+    };
+    let svg = `<svg class="circle5" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="Circle of fifths">`;
+    for (let i = 0; i < 12; i++) {
+      const a0 = ((i - 0.5) * Math.PI) / 6, a1 = ((i + 0.5) * Math.PI) / 6, am = (i * Math.PI) / 6;
+      const near = i === (sel + 1) % 12 || i === (sel + 11) % 12;
+      const cls = i === sel ? ' sel' : near ? ' near' : '';
+      const minorName = noteName(CIRCLE[i] + 9, i >= 6) + 'm';
+      const tx = (r) => (cx + r * Math.sin(am)).toFixed(1), ty = (r) => (cy - r * Math.cos(am) + 5).toFixed(1);
+      svg += `<g class="c5-seg${cls}" data-i="${i}">` +
+        `<path class="c5-major" d="${arc(rOut, rMid, a0, a1)}"/><path class="c5-minor" d="${arc(rMid, rIn, a0, a1)}"/>` +
+        `<text class="c5-major-t" x="${tx((rOut + rMid) / 2)}" y="${ty((rOut + rMid) / 2)}" text-anchor="middle">${circleName(i)}</text>` +
+        `<text class="c5-minor-t" x="${tx((rMid + rIn) / 2)}" y="${ty((rMid + rIn) / 2)}" text-anchor="middle">${minorName}</text></g>`;
+    }
+    svg += '</svg>';
+    const circle = h('div', { class: 'circle-wrap', html: svg });
+    circle.addEventListener('click', (e) => {
+      const g = e.target.closest('.c5-seg');
+      if (g) setTheory({ circle: +g.dataset.i });
+    });
+    const keyName = sel === 6 ? 'F# / Gb' : noteName(root, flats);
+    const relMinor = noteName(root + 9, flats) + 'm';
+    const sig = sel === 0 ? 'No sharps or flats'
+      : sel <= 5 ? `${sel} sharp${sel > 1 ? 's' : ''}: ${SHARP_ORDER.slice(0, sel).join(' ')}`
+        : sel === 6 ? `6 sharps (F#) or 6 flats (Gb)`
+          : `${12 - sel} flat${12 - sel > 1 ? 's' : ''}: ${FLAT_ORDER.slice(0, 12 - sel).join(' ')}`;
+    const chords = diatonicChords(root, MAJOR_STEPS, flats);
+    const panel = h('div', { class: 'circle-panel' },
+      h('h3', { class: 'scale-title' }, `${keyName} major`),
+      h('p', { class: 'circle-line' }, `Relative minor: ${relMinor} — same notes, same chords, sadder home.`),
+      h('p', { class: 'circle-line' }, `Key signature: ${sig}`),
+      h('div', { class: 'key-chords' }, chords.map((c) => h('button', { class: 'key-chord', type: 'button', title: `Hear ${c.name}`, onclick: () => playChordName(null, c.name) },
+        h('b', null, c.name), h('small', null, c.num)))),
+      h('p', { class: 'hint' }, 'Neighbors on the circle share all but one note, so songs move between them easily. I, IV and V are the three major chords in a key.'),
+      h('button', { class: 'sticky-link', type: 'button', onclick: () => {
+        prefs.scale = Object.assign(scaleState(), { root, type: 'major', pos: -1 });
+        savePrefs();
+        setTab('scales');
+      } }, `${keyName} major scale ↗`));
+    appendAll(page, h('section', { class: 'block' }, boxLabel('Circle of fifths', 'orange'), h('div', { class: 'circle-row' }, circle, panel)));
+
+    // --- intervals ---
+    appendAll(page, h('section', { class: 'block' },
+      boxLabel('Intervals', 'green'),
+      h('p', { class: 'hint theory-tip' }, 'The distance between two notes. Each fret is one half step. Tap to hear it, and remember it by the song that starts with it.'),
+      h('div', { class: 'interval-list' }, INTERVAL_INFO.map(([n, name, song]) =>
+        h('button', { class: 'interval-item', type: 'button', onclick: () => playInterval(n) },
+          h('span', { class: 'iv-name' }, name),
+          h('span', { class: 'iv-frets' }, `${n} fret${n > 1 ? 's' : ''}`),
+          h('span', { class: 'iv-song' }, song))))));
+    return page;
+  }
+
+  function renderScales() {
+    const st = scaleState();
+    const scale = SCALES.find((x) => x.id === st.type);
+    const tunings = allTunings().filter((t) => t.notes);
+    const tuning = tunings.find((t) => t.id === st.tuning) || tunings[0];
+    const notes = tuning.notes;
+    // spell with flats in flat keys (F, Bb, Eb, Ab, Db major; D, G, C, F, Bb, Eb minor)
+    const flats = scale.quality === 'm' ? [2, 7, 0, 5, 10, 3].includes(st.root) : [5, 10, 3, 8, 1].includes(st.root);
+    const nm = (pc) => noteName(pc, flats);
+    const rootName = nm(st.root);
+    const inScale = (pc) => scale.steps.includes((pc - st.root + 12) % 12);
+
+    // Positions: a 5-fret box starting at each scale note on the low string.
+    const lowOpen = notes[0];
+    const positions = [];
+    for (let f = 0; f <= 11; f++) if (inScale(lowOpen + f)) positions.push(f);
+    const pos = positions.includes(st.pos) ? st.pos : -1;
+    const from = pos < 0 ? 0 : Math.max(0, pos - 1);
+    const to = pos < 0 ? FRETS : Math.min(FRETS, pos + 4);
+
+    // Only the notes of the chosen view: the whole neck, or one box.
+    const cells = [];
+    for (let s = 0; s < 6; s++) {
+      for (let f = 0; f <= FRETS; f++) {
+        if (pos >= 0 && (f < pos || f > pos + 4)) continue;
+        const pc = (notes[s] + f) % 12;
+        if (!inScale(pc)) continue;
+        const iv = (pc - st.root + 12) % 12;
+        cells.push({ s, f, midi: openMidi(s, notes[s]) + f, root: iv === 0, label: st.labels === 'notes' ? nm(pc) : st.labels === 'intervals' ? INTERVALS[iv] : '' });
+      }
+    }
+
+    // What Play plays: exactly the notes on screen, low to high and back down.
+    // In a box: string by string, skipping a note already played on the string below.
+    // On the whole neck: every pitch once, lowest to highest.
+    let path = [];
+    if (pos >= 0) {
+      let last = -Infinity;
+      for (let s = 0; s < 6; s++) for (const c of cells.filter((x) => x.s === s).sort((a, b) => a.f - b.f)) if (c.midi > last) { path.push(c); last = c.midi; }
+    } else {
+      const byPitch = new Map();
+      for (const c of cells) if (!byPitch.has(c.midi) || c.f < byPitch.get(c.midi).f) byPitch.set(c.midi, c);
+      path = [...byPitch.values()].sort((a, b) => a.midi - b.midi);
+    }
+    const seq = [...path, ...path.slice(0, -1).reverse()];
+
+    const board = h('div', { class: 'fretboard-wrap', html: fretboardSVG(cells, { from, to, openNames: notes.map((p) => nm(p)) }) });
+    const dotAt = (c) => board.querySelector(`.fb-note[data-s="${c.s}"][data-f="${c.f}"]`);
+    board.addEventListener('click', (e) => {
+      const g = e.target.closest('.fb-note');
+      if (!g) return;
+      stopTuningPlay();
+      const f = [-1, -1, -1, -1, -1, -1];
+      f[+g.dataset.s] = +g.dataset.f;
+      playFrets(f, notes);
+      g.classList.add('ringing');
+      setTimeout(() => g.classList.remove('ringing'), 350);
+    });
+
+    // speed: the scale's own tempo and note value, kept apart from the metronome
+    const speed = { bpm: Math.max(30, Math.min(240, num(st.bpm, 80))), per: [1, 2, 3, 4].includes(st.per) ? st.per : 2, loop: !!st.loop, click: st.click !== false };
+    const saveSpeed = () => { prefs.scale = Object.assign(scaleState(), { bpm: speed.bpm, per: speed.per, loop: speed.loop, click: speed.click }); savePrefs(); };
+
+    const playScale = (btn) => {
+      const wasThis = tuningPlay.btn === btn;
+      stopTuningPlay();
+      if (wasThis || !seq.length) return;
+      const ctx = ac();
+      ctx.resume();
+      const out = ctx.createGain();
+      out.gain.value = 0.32;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 4200;
+      out.connect(lp).connect(audio.master);
+      Object.assign(tuningPlay, { out, timers: [], pills: [...board.querySelectorAll('.fb-note')], btn, label: btn.innerHTML });
+      btn.classList.add('playing');
+      btn.innerHTML = '■ Stop';
+      const pass = (t0) => {
+        // tempo is read each pass, so changing it while looping takes effect next time round
+        const gap = 60 / speed.bpm / speed.per;
+        seq.forEach((c, i) => {
+          const when = t0 + i * gap;
+          if (speed.click && i % speed.per === 0) clickSound(when, i % (speed.per * 4) === 0);
+          const src = ctx.createBufferSource();
+          src.buffer = pluckBuffer(c.midi);
+          src.connect(out);
+          src.start(when);
+          const dot = dotAt(c);
+          if (dot) {
+            const at = (when - ctx.currentTime) * 1000;
+            tuningPlay.timers.push(setTimeout(() => dot.classList.add('ringing'), at), setTimeout(() => dot.classList.remove('ringing'), at + gap * 900));
+          }
+        });
+        // pad the pass to a whole beat so a loop stays in time with the click
+        const beats = Math.ceil(seq.length / speed.per);
+        const end = t0 + beats * speed.per * gap;
+        tuningPlay.timers.push(setTimeout(() => {
+          if (tuningPlay.out !== out) return;
+          if (speed.loop) pass(end);
+          else tuningPlay.timers.push(setTimeout(() => { if (tuningPlay.out === out) stopTuningPlay(); }, 1200));
+        }, Math.max(0, (end - ctx.currentTime - 0.25) * 1000)));
+      };
+      pass(ctx.currentTime + 0.08);
+    };
+
+    const sel = (value, options, onchange, cls = '') => h('select', { class: 'btn small scale-select ' + cls, value: String(value), onchange: (e) => onchange(e.target.value) },
+      options.map(([v, label]) => h('option', { value: String(v) }, label)));
+
+    const rootBtns = h('div', { class: 'root-picker' }, Array.from({ length: 12 }, (_, pc) =>
+      h('button', { class: 'root-btn' + (pc === st.root ? ' active' : ''), type: 'button', onclick: () => setScale({ root: pc, pos: -1 }) }, [1, 3, 6, 8, 10].includes(pc) ? `${noteName(pc, false)}/${noteName(pc, true)}` : noteName(pc, false))));
+
+    const controls = h('div', { class: 'scale-controls' },
+      h('label', { class: 'strum-label' }, 'scale ', sel(st.type, SCALES.map((x) => [x.id, x.name]), (v) => setScale({ type: v, pos: -1 }))),
+      h('label', { class: 'strum-label' }, 'tuning ', sel(tuning.id, tunings.map((t) => [t.id, t.name]), (v) => setScale({ tuning: v, pos: -1 }))),
+      h('label', { class: 'strum-label' }, 'show ', sel(st.labels, [['notes', 'note names'], ['intervals', 'intervals (1 b3 5…)'], ['none', 'dots only']], (v) => setScale({ labels: v }))));
+
+    const bpmIn = h('input', { class: 'speed-bpm', type: 'number', min: 30, max: 240, value: speed.bpm, onchange: (e) => { speed.bpm = Math.max(30, Math.min(240, num(e.target.value, 80))); e.target.value = speed.bpm; saveSpeed(); } });
+    const nudge = (d) => { speed.bpm = Math.max(30, Math.min(240, speed.bpm + d)); bpmIn.value = speed.bpm; saveSpeed(); };
+    const playBtn = h('button', { class: 'btn play-scale', type: 'button', onclick: (e) => playScale(e.currentTarget) }, pos < 0 ? '▶ Play full scale' : '▶ Play this box');
+    const speedRow = h('div', { class: 'speed-row' },
+      playBtn,
+      h('span', { class: 'speed-group' },
+        h('button', { class: 'btn small', type: 'button', title: 'Slower', onclick: () => nudge(-5) }, '−'),
+        bpmIn, h('span', { class: 'tool-label' }, 'bpm'),
+        h('button', { class: 'btn small', type: 'button', title: 'Faster', onclick: () => nudge(5) }, '+')),
+      h('span', { class: 'speed-group presets' }, [['Slow', 60], ['Medium', 90], ['Fast', 120]].map(([label, v]) =>
+        h('button', { class: 'btn small ghost', type: 'button', onclick: () => { speed.bpm = v; bpmIn.value = v; saveSpeed(); } }, label))),
+      sel(speed.per, [[1, '♩ quarter notes'], [2, '♫ eighth notes'], [3, '3 triplets'], [4, '♬ sixteenths']], (v) => { speed.per = +v; saveSpeed(); }),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: speed.loop, onchange: (e) => { speed.loop = e.target.checked; saveSpeed(); } }), ' loop'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: speed.click, onchange: (e) => { speed.click = e.target.checked; saveSpeed(); } }), ' click'));
+
+    // one tab for the whole neck, then one per box
+    const posTabs = h('nav', { class: 'track-bar pos-tabs', 'aria-label': 'Positions' },
+      h('button', { class: 'track-tab' + (pos < 0 ? ' active' : ''), type: 'button', onclick: () => setScale({ pos: -1 }) }, 'Full scale'),
+      positions.map((f, i) => h('button', {
+        class: 'track-tab' + (pos === f ? ' active' : ''), type: 'button', onclick: () => setScale({ pos: f }),
+      }, `Box ${i + 1}`, h('small', null, f === 0 ? ' open–4' : ` ${f}–${f + 4}`))));
+
+    const spelled = h('div', { class: 'scale-notes' }, scale.steps.map((s) =>
+      h('span', { class: 'scale-note' + (s === 0 ? ' root' : '') }, h('b', null, nm(st.root + s)), h('small', null, INTERVALS[s]))));
+
+    const chords = diatonicChords(st.root, scale.steps, flats);
+    const inKey = sortByTitle(songsInKey(st.root, scale.quality));
+
+    const page = h('article', { class: 'page hub' });
+    appendAll(page, 
+      hubHead('Scales'),
+      h('section', { class: 'block' },
+        rootBtns, controls,
+        h('h2', { class: 'scale-title' }, `${rootName} ${scale.name}`),
+        h('p', { class: 'hint' }, scale.use),
+        spelled,
+        posTabs,
+        speedRow,
+        board),
+      chords.length
+        ? h('section', { class: 'block' }, boxLabel(`Chords in ${rootName}${scale.quality} (${scale.name.split(' ')[0].toLowerCase()})`, 'green'),
+            h('div', { class: 'key-chords' }, chords.map((c) =>
+              h('button', { class: 'key-chord', type: 'button', onclick: () => playChordName(null, c.name) }, h('b', null, c.name), h('small', null, c.num)))))
+        : h('section', { class: 'block' }, boxLabel('Where to use it', 'green'),
+            h('p', { class: 'hint' }, scale.quality === 'm'
+              ? `Solo with it over songs in ${rootName} minor, and over ${rootName} blues (${rootName}7, ${nm(st.root + 5)}7, ${nm(st.root + 7)}7).`
+              : `Solo with it over songs in ${rootName} major: ${rootName}, ${nm(st.root + 5)}, ${nm(st.root + 7)} and ${nm(st.root + 9)}m.`)),
+      h('section', { class: 'block' }, boxLabel(`Songs in ${rootName}${scale.quality === 'm' ? ' minor' : ' major'}`, 'blue'),
+        h('div', { class: 'used-in' }, songLinks(inKey.map((song) => ({ song })), 'No songs in this key yet'))));
+    return page;
+  }
+
+  // ---------- warm-ups ----------
+  // Finger exercises written as note lists ({ s: string 0 = low E, f: fret, t: 'h' | 'p' }),
+  // drawn as tab and played back at the tempo in the top bar with a click on each beat.
+  const STD = STANDARD_TUNING;
+  const up6 = [0, 1, 2, 3, 4, 5];
+  const WARMUPS = [
+    {
+      id: 'chromatic', name: 'Chromatic 1-2-3-4', focus: 'Accuracy', movable: true, start: 1,
+      tip: 'One finger per fret. Keep fingers close to the strings and lift only the one you need.',
+      notes: (st) => [...up6.flatMap((s) => [0, 1, 2, 3].map((k) => ({ s, f: st + k }))), ...[...up6].reverse().flatMap((s) => [3, 2, 1, 0].map((k) => ({ s, f: st + k })))],
+    },
+    {
+      id: 'spider', name: 'Spider 1-3-2-4', focus: 'Independence', movable: true, start: 5,
+      tip: 'Same box, scrambled finger order. Slow is fine; clean notes matter more than speed.',
+      notes: (st) => up6.flatMap((s) => [0, 2, 1, 3].map((k) => ({ s, f: st + k }))),
+    },
+    {
+      id: 'crawl', name: 'Two-string crawl', focus: 'Independence', movable: true, start: 5,
+      tip: 'Fingers 1 and 3, then 2 and 4, across two strings. Leave each finger down until it has to move.',
+      notes: (st) => [0, 1, 2, 3, 4].flatMap((s) => [{ s, f: st }, { s: s + 1, f: st + 2 }, { s, f: st + 1 }, { s: s + 1, f: st + 3 }]),
+    },
+    {
+      id: 'skip', name: 'String skipping', focus: 'Picking', movable: true, start: 5,
+      tip: 'Jump over a string without hitting it. Watch the picking hand.',
+      notes: (st) => [[0, 2], [1, 3], [2, 4], [3, 5]].flatMap(([a, b]) => [{ s: a, f: st }, { s: b, f: st + 2 }, { s: a, f: st + 2 }, { s: b, f: st }]),
+    },
+    {
+      id: 'legato', name: 'Hammer-on / pull-off trills', focus: 'Strength', movable: true, start: 5,
+      tip: 'Pick only the first note. Hammer down hard with the fingertip, then pull off slightly downward.',
+      notes: (st) => [3, 2].flatMap((s) => [1, 2, 3].flatMap((k) => [{ s, f: st }, { s, f: st + k, t: 'h' }, { s, f: st, t: 'p' }, { s, f: st + k, t: 'h' }])),
+    },
+    {
+      id: 'stretch', name: 'Walk-down stretch', focus: 'Stretch', movable: false, start: 9,
+      tip: 'Start high where frets are close, move down one fret each time. Stop if anything hurts.',
+      notes: () => [9, 8, 7, 6, 5, 4, 3, 2, 1].flatMap((p) => [0, 1, 2, 3].map((k) => ({ s: 0, f: p + k }))),
+    },
+    {
+      id: 'pentatonic', name: 'Minor pentatonic run', focus: 'Speed', movable: true, start: 5,
+      tip: 'Box 1 up and down. The start fret is the key: fret 5 = A minor, fret 7 = B minor.',
+      notes: (st) => {
+        const box = [[0, 3], [0, 2], [0, 2], [0, 2], [0, 3], [0, 3]];
+        const upNotes = up6.flatMap((s) => box[s].map((k) => ({ s, f: st + k })));
+        return [...upNotes, ...upNotes.slice(0, -1).reverse()];
+      },
+    },
+  ];
+  const CHANGE_CHORDS = ['G', 'C', 'D', 'Em', 'Am', 'A', 'E', 'Dm', 'F', 'Cadd9', 'Asus2', 'Dsus2', 'Dsus4', 'Em7', 'Am7', 'Fmaj7', 'G7', 'C7', 'B7', 'E7', 'A7', 'D7', 'Bm', 'F#m'];
+
+  // Remembers each exercise's start fret.
+  function warmupStarts() {
+    prefs.warmupStart = prefs.warmupStart || (prefs.practice && prefs.practice.start) || {};
+    return prefs.warmupStart;
+  }
+
+  /** Tab as columns of text, so a column can light up while it plays. */
+  function exerciseTab(notes) {
+    const names = ['e', 'B', 'G', 'D', 'A', 'E'];
+    const col = (lines, cls) => h('span', { class: 'tcol' + (cls ? ' ' + cls : '') }, lines.join('\n'));
+    const cols = [col(names.map((n) => n + '|'), 'head')];
+    for (const n of notes) {
+      const txt = (n.t || '') + n.f;
+      const w = txt.length + 1;
+      cols.push(col([5, 4, 3, 2, 1, 0].map((s) => (s === n.s ? txt.padEnd(w, '-') : '-'.repeat(w))), 'note'));
+    }
+    cols.push(col(names.map(() => '-|')));
+    return h('div', { class: 'ex-tab' }, cols);
+  }
+
+  /** speed: { bpm, per (notes per beat), loop, click }; read live, so changes apply on the next pass. */
+  function playExercise(notes, tabEl, btn, speed) {
+    const wasThis = tuningPlay.btn === btn;
+    stopTuningPlay();
+    if (wasThis) return;
+    const ctx = ac();
+    ctx.resume();
+    const out = ctx.createGain();
+    out.gain.value = 0.34;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 4200;
+    out.connect(lp).connect(audio.master);
+    const cols = [...tabEl.querySelectorAll('.tcol.note')];
+    Object.assign(tuningPlay, { out, timers: [], pills: cols, btn, label: btn.innerHTML });
+    btn.classList.add('playing');
+    btn.innerHTML = '■ Stop';
+    const pass = (t0) => {
+      const gap = 60 / speed.bpm / speed.per;
+      notes.forEach((n, i) => {
+        const when = t0 + i * gap;
+        if (speed.click && i % speed.per === 0) clickSound(when, i % (speed.per * 4) === 0);
+        const src = ctx.createBufferSource();
+        src.buffer = pluckBuffer(openMidi(n.s, STD[n.s]) + n.f);
+        const g = ctx.createGain();
+        g.gain.value = n.t ? 0.6 : 1; // hammer-ons and pull-offs are softer than picked notes
+        src.connect(g).connect(out);
+        src.start(when);
+        const c = cols[i];
+        const at = (when - ctx.currentTime) * 1000;
+        tuningPlay.timers.push(setTimeout(() => { c.classList.add('ringing'); c.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, at), setTimeout(() => c.classList.remove('ringing'), at + gap * 1000));
+      });
+      const end = t0 + Math.ceil(notes.length / speed.per) * speed.per * gap; // pad to a whole beat
+      tuningPlay.timers.push(setTimeout(() => {
+        if (tuningPlay.out !== out) return;
+        if (speed.loop) pass(end);
+        else tuningPlay.timers.push(setTimeout(() => { if (tuningPlay.out === out) stopTuningPlay(); }, 1000));
+      }, Math.max(0, (end - ctx.currentTime - 0.25) * 1000)));
+    };
+    pass(ctx.currentTime + 0.1);
+  }
+
+  /** Tempo, note value, loop and click controls; save() is called after each change. */
+  function speedControls(speed, save) {
+    const bpmIn = h('input', { class: 'speed-bpm', type: 'number', min: 30, max: 240, value: speed.bpm, onchange: (e) => { speed.bpm = Math.max(30, Math.min(240, num(e.target.value, 80))); e.target.value = speed.bpm; save(); } });
+    const setBpmTo = (v) => { speed.bpm = Math.max(30, Math.min(240, v)); bpmIn.value = speed.bpm; save(); };
+    return h('div', { class: 'speed-row compact' },
+      h('span', { class: 'speed-group' },
+        h('button', { class: 'btn small', type: 'button', title: 'Slower', onclick: () => setBpmTo(speed.bpm - 5) }, '−'),
+        bpmIn, h('span', { class: 'tool-label' }, 'bpm'),
+        h('button', { class: 'btn small', type: 'button', title: 'Faster', onclick: () => setBpmTo(speed.bpm + 5) }, '+')),
+      h('span', { class: 'speed-group presets' }, [['Slow', 60], ['Medium', 90], ['Fast', 120]].map(([label, v]) =>
+        h('button', { class: 'btn small ghost', type: 'button', onclick: () => setBpmTo(v) }, label))),
+      h('select', { class: 'btn small scale-select', value: String(speed.per), onchange: (e) => { speed.per = +e.target.value; save(); } },
+        [[1, '♩ quarter notes'], [2, '♫ eighth notes'], [3, '3 triplets'], [4, '♬ sixteenths']].map(([v, l]) => h('option', { value: String(v) }, l))),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: speed.loop, onchange: (e) => { speed.loop = e.target.checked; save(); } }), ' loop'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: speed.click, onchange: (e) => { speed.click = e.target.checked; save(); } }), ' click'));
+  }
+
+  function warmupCard(ex) {
+    const starts = warmupStarts();
+    let st = starts[ex.id] || ex.start;
+    prefs.warmupSpeed = prefs.warmupSpeed || {};
+    const speed = Object.assign({ bpm: 70, per: 2, loop: false, click: true }, prefs.warmupSpeed[ex.id] || {});
+    const saveSpeed = () => { prefs.warmupSpeed[ex.id] = speed; savePrefs(); };
+    const playBtn = h('button', { class: 'btn small play-scale', type: 'button', onclick: (e) => playExercise(ex.notes(st), tabHolder, e.currentTarget, speed) }, '▶ Play along');
+    const tabHolder = h('div', { class: 'ex-tab-wrap' });
+    const draw = () => {
+      if (tuningPlay.btn === playBtn) stopTuningPlay(); // the old tab is going away
+      tabHolder.replaceChildren(exerciseTab(ex.notes(st)));
+    };
+    draw();
+    return h('div', { class: 'warmup-card' },
+      h('div', { class: 'warmup-head' },
+        h('h3', null, ex.name),
+        h('span', { class: 'chip focus-chip' }, ex.focus),
+        h('span', { class: 'spacer' }),
+        ex.movable
+          ? h('label', { class: 'strum-label' }, 'start fret ',
+              h('select', { class: 'mini-select', value: String(st), onchange: (e) => { st = +e.target.value; starts[ex.id] = st; savePrefs(); draw(); } },
+                Array.from({ length: 12 }, (_, i) => h('option', { value: String(i + 1) }, String(i + 1)))))
+          : null),
+      h('p', { class: 'warmup-tip' }, ex.tip),
+      tabHolder,
+      h('div', { class: 'warmup-actions' }, playBtn, speedControls(speed, saveSpeed)));
+  }
+
+  // Chord-change drill: 2 to 4 chords, the app calls out the next one at random
+  // every few beats, with a click and an optional strum of the new chord.
+  const drill = { timer: null, ctx: null, next: 0, beat: 0, cur: null, upcoming: null, timeouts: [] };
+
+  function stopDrill() {
+    clearInterval(drill.timer);
+    drill.timeouts.forEach(clearTimeout);
+    Object.assign(drill, { timer: null, timeouts: [], cur: null, upcoming: null });
+  }
+
+  function drillShape(name) {
+    const can = canonicalChord(name);
+    const mine = library.chords.find((c) => canonicalChord(c.name) === can);
+    const frets = mine ? mine.frets : lookupShape(name);
+    return frets ? { frets, baseFret: mine ? mine.baseFret : undefined, roots: autoRoots(name, frets, STANDARD_TUNING) } : null;
+  }
+
+  // Chord banks for the drill, easiest first. "mine" and "songs" are built from the user's data.
+  const DRILL_BANKS = [
+    { id: 'beginner', name: 'Beginner', chords: ['G', 'C', 'D', 'Em', 'Am', 'A', 'E', 'Dm'] },
+    { id: 'intermediate', name: '7ths & sus', chords: ['A7', 'D7', 'E7', 'G7', 'C7', 'B7', 'Am7', 'Em7', 'Dm7', 'Cmaj7', 'Fmaj7', 'Asus2', 'Dsus2', 'Dsus4', 'Asus4', 'Esus4', 'Cadd9'] },
+    { id: 'barre', name: 'Barre chords', chords: ['F', 'Bm', 'F#m', 'B', 'C#m', 'Gm', 'Cm', 'Bb', 'Fm', 'G#m', 'Ab', 'F7', 'Bb7'] },
+    { id: 'all', name: 'Everything', chords: null },
+    { id: 'songs', name: 'From my songs', chords: null },
+    { id: 'mine', name: 'My Chord Book', chords: null },
+  ];
+
+  function drillBank(id) {
+    let list;
+    if (id === 'all') list = DRILL_BANKS.slice(0, 3).flatMap((b) => b.chords);
+    else if (id === 'songs') list = allSongChords().map((c) => c.name);
+    else if (id === 'mine') list = library.chords.map((c) => c.name);
+    else list = (DRILL_BANKS.find((b) => b.id === id) || DRILL_BANKS[0]).chords;
+    return [...new Set(list)].filter((n) => drillShape(n));
+  }
+
+  function chordChangesCard() {
+    const cfg = Object.assign({ mode: 'pick', count: 2, chords: ['G', 'C', 'D', 'Em'], every: 4, bpm: 60, random: true, strum: true, click: true, mute: false, shapes: false, off: {} }, prefs.drill || {});
+    cfg.off = cfg.off || {};
+    const saveCfg = () => { prefs.drill = cfg; savePrefs(); };
+    // pick mode: the 2-4 chosen chords; bank mode: the bank minus chords switched off
+    const active = () => {
+      if (cfg.mode === 'pick') return cfg.chords.slice(0, cfg.count);
+      const off = cfg.off[cfg.mode] || [];
+      const list = drillBank(cfg.mode).filter((c) => !off.includes(c));
+      return list.length ? list : drillBank(cfg.mode).slice(0, 1);
+    };
+
+    // The big name is the chord coming up, so you prepare for it; the one you are playing is small.
+    const nextLabel = h('div', { class: 'dr-label' }, 'first');
+    const bigName = h('div', { class: 'dr-name' }, '–');
+    const nowEl = h('div', { class: 'dr-now-playing' });
+    const bigPic = h('div', { class: 'dr-pic' });
+    const beatDots = h('div', { class: 'dr-beats' });
+    const drawBeats = (lit) => {
+      beatDots.replaceChildren(...Array.from({ length: cfg.every }, (_, i) => h('span', { class: 'dr-beat' + (i === lit ? ' lit' : '') + (i < lit ? ' past' : '') })));
+      const left = lit < 0 ? 0 : cfg.every - lit;
+      nextLabel.textContent = lit < 0 ? 'first' : left === 1 ? 'next · now!' : `next · in ${left}`;
+      nextLabel.classList.toggle('soon', lit >= 0 && left === 1);
+    };
+    // The next chord's shape shows only when "show shapes" is ticked.
+    let shown = null;
+    const drawPic = () => {
+      const sh = cfg.shapes && shown && drillShape(shown);
+      bigPic.classList.toggle('hidden', !sh);
+      if (sh) bigPic.innerHTML = chordSVG(sh.frets, { baseFret: sh.baseFret, roots: sh.roots, scale: 1.25 });
+      else bigPic.replaceChildren();
+    };
+    const showNow = (name) => {
+      bigName.textContent = name;
+      shown = name;
+      drawPic();
+      nowEl.replaceChildren();
+      nextLabel.textContent = 'now';
+      nextLabel.classList.add('soon');
+    };
+    const show = (playing, upcoming) => {
+      bigName.textContent = upcoming;
+      shown = upcoming;
+      drawPic();
+      nowEl.replaceChildren(...(playing ? ['playing ', h('b', null, playing)] : []));
+    };
+    const pickNext = (after) => {
+      const list = active();
+      if (!cfg.random) return list[(list.indexOf(after) + 1) % list.length];
+      const choices = list.filter((c) => c !== after);
+      return choices[Math.floor(Math.random() * choices.length)] || list[0];
+    };
+    // Before Start nothing is shown, so there is no head start on the first chord.
+    const COUNT_IN = 4;
+    const countIn = (k) => {
+      beatDots.replaceChildren(...Array.from({ length: COUNT_IN }, (_, i) => h('span', { class: 'dr-beat' + (i === k ? ' lit' : '') + (i < k ? ' past' : '') })));
+      nextLabel.textContent = `get ready · ${COUNT_IN - k}`;
+      nextLabel.classList.toggle('soon', k === COUNT_IN - 1);
+    };
+    const idle = () => {
+      shown = null;
+      bigName.textContent = '?';
+      nowEl.replaceChildren();
+      drawPic();
+      drawBeats(-1);
+      nextLabel.textContent = 'press start';
+    };
+
+    const startBtn = h('button', { class: 'btn play-scale', type: 'button' }, '▶ Start');
+    const start = () => {
+      stopTuningPlay();
+      stopDrill();
+      const ctx = ac();
+      ctx.resume();
+      drill.ctx = ctx;
+      drill.next = ctx.currentTime + 0.15;
+      drill.beat = -COUNT_IN; // one bar of count-in clicks to get your fingers on the first chord
+      drill.upcoming = pickNext(null);
+      const first = drill.upcoming;
+      startBtn.textContent = '■ Stop';
+      startBtn.classList.add('playing');
+      drill.timer = setInterval(() => {
+        if (!startBtn.isConnected) { stopDrill(); return; }
+        while (drill.next < ctx.currentTime + 0.12) {
+          const when = drill.next;
+          if (drill.beat < 0) {
+            const k = drill.beat + COUNT_IN; // 0..3
+            if (cfg.click && !cfg.mute) clickSound(when, k === 0);
+            drill.timeouts.push(setTimeout(() => {
+              if (k === 0) show(null, first);
+              countIn(k);
+            }, Math.max(0, (when - ctx.currentTime) * 1000)));
+            drill.next += 60 / cfg.bpm;
+            drill.beat++;
+            continue;
+          }
+          const b = drill.beat % cfg.every;
+          if (cfg.click && !cfg.mute) clickSound(when, b === 0);
+          if (b === 0) {
+            drill.cur = drill.upcoming;
+            drill.upcoming = pickNext(drill.cur);
+          }
+          const cur = drill.cur, up = drill.upcoming;
+          const delay = Math.max(0, (when - ctx.currentTime) * 1000);
+          // On the change beat the chord you switch to stays big (and strums) for one beat,
+          // then the display moves on to the chord after it.
+          drill.timeouts.push(setTimeout(() => {
+            drawBeats(b);
+            if (b === 0) {
+              showNow(cur);
+              if (cfg.strum && !cfg.mute) playChordName(null, cur);
+            }
+            if (b === 1 || (b === 0 && cfg.every === 1)) {
+              show(cur, up);
+              bigName.classList.remove('pop');
+              void bigName.offsetWidth; // restart the pop animation
+              bigName.classList.add('pop');
+            }
+          }, delay));
+          if (drill.timeouts.length > 64) drill.timeouts.splice(0, 32);
+          drill.next += 60 / cfg.bpm;
+          drill.beat++;
+        }
+      }, 25);
+    };
+    const stop = () => { stopDrill(); startBtn.textContent = '▶ Start'; startBtn.classList.remove('playing'); idle(); };
+    startBtn.onclick = () => (drill.timer ? stop() : start());
+
+    const restartIfRunning = () => { if (drill.timer) start(); else idle(); };
+    const chordPickers = h('div', { class: 'dr-chords' });
+    const drawPickers = () => {
+      if (cfg.mode === 'pick') {
+        chordPickers.replaceChildren(
+          seg([[2, '2 chords'], [3, '3'], [4, '4']], cfg.count, 'chords', (v) => { cfg.count = v; saveCfg(); drawPickers(); restartIfRunning(); }),
+          ...active().map((c, i) =>
+            h('select', { class: 'btn small scale-select', value: c, onchange: (e) => { cfg.chords[i] = e.target.value; saveCfg(); restartIfRunning(); } },
+              CHANGE_CHORDS.map((n) => h('option', { value: n }, n)))));
+        return;
+      }
+      // bank: every chord as a chip; click one to leave it out
+      const bank = drillBank(cfg.mode);
+      const off = cfg.off[cfg.mode] || [];
+      if (!bank.length) {
+        chordPickers.replaceChildren(h('span', { class: 'muted' }, cfg.mode === 'mine' ? 'Your Chord Book is empty.' : 'No chords with shapes yet.'));
+        return;
+      }
+      chordPickers.replaceChildren(...bank.map((c) => h('button', {
+        class: 'dr-chip' + (off.includes(c) ? ' off' : ''), type: 'button', title: off.includes(c) ? 'Add back' : 'Leave out',
+        onclick: () => {
+          const now = cfg.off[cfg.mode] || [];
+          cfg.off[cfg.mode] = now.includes(c) ? now.filter((x) => x !== c) : [...now, c];
+          if (bank.every((x) => cfg.off[cfg.mode].includes(x))) cfg.off[cfg.mode] = []; // never leave the bank empty
+          saveCfg(); drawPickers(); restartIfRunning();
+        },
+      }, c)), h('span', { class: 'dr-count' }, `${active().length} in play`));
+    };
+
+    const bpmIn = h('input', { class: 'speed-bpm', type: 'number', min: 30, max: 200, value: cfg.bpm, onchange: (e) => { cfg.bpm = Math.max(30, Math.min(200, num(e.target.value, 60))); e.target.value = cfg.bpm; saveCfg(); } });
+    const nudge = (d) => { cfg.bpm = Math.max(30, Math.min(200, cfg.bpm + d)); bpmIn.value = cfg.bpm; saveCfg(); };
+    function seg(values, cur, label, onpick) { return segEl(values, cur, onpick); }
+    const segEl = (values, cur, onpick) => h('div', { class: 'seg dr-seg' }, values.map(([v, text]) =>
+      h('button', { type: 'button', class: v === cur ? 'active' : '', onclick: (e) => { [...e.currentTarget.parentNode.children].forEach((b) => b.classList.toggle('active', b === e.currentTarget)); onpick(v); } }, text)));
+
+    drawPickers();
+    idle();
+    return h('div', { class: 'warmup-card changes' },
+      h('div', { class: 'warmup-head' }, h('h3', null, 'Chord changes'), h('span', { class: 'chip focus-chip' }, 'Chords'),
+        h('span', { class: 'spacer' }),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.shapes, onchange: (e) => { cfg.shapes = e.target.checked; saveCfg(); drawPic(); } }), ' show shapes')),
+      h('div', { class: 'dr-row' },
+        h('span', { class: 'tool-label-dark' }, 'chords'),
+        h('select', { class: 'btn small scale-select', value: cfg.mode, onchange: (e) => { cfg.mode = e.target.value; saveCfg(); drawPickers(); restartIfRunning(); } },
+          h('option', { value: 'pick' }, 'Pick 2–4'),
+          h('optgroup', { label: 'Banks' }, DRILL_BANKS.map((b) => h('option', { value: b.id }, b.name))))),
+      h('div', { class: 'dr-row' }, chordPickers),
+      h('div', { class: 'dr-row' },
+        h('span', { class: 'tool-label-dark' }, 'change every'),
+        seg([[2, '2 beats'], [4, '1 bar'], [8, '2 bars']], cfg.every, 'every', (v) => { cfg.every = v; saveCfg(); restartIfRunning(); }),
+        h('span', { class: 'speed-group' },
+          h('button', { class: 'btn small', type: 'button', onclick: () => nudge(-5) }, '−'), bpmIn, h('span', { class: 'tool-label' }, 'bpm'),
+          h('button', { class: 'btn small', type: 'button', onclick: () => nudge(5) }, '+')),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.random, onchange: (e) => { cfg.random = e.target.checked; saveCfg(); } }), ' random order'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.click, onchange: (e) => { cfg.click = e.target.checked; saveCfg(); } }), ' click'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.strum, onchange: (e) => { cfg.strum = e.target.checked; saveCfg(); } }), ' strum chord')),
+      h('div', { class: 'dr-stage' },
+        h('div', { class: 'dr-now' }, nextLabel, bigName, beatDots, nowEl,
+          h('div', { class: 'dr-buttons' }, startBtn,
+            h('button', {
+              class: 'btn small' + (cfg.mute ? ' muted-on' : ''), type: 'button', title: 'Silence the click and the strum',
+              onclick: (e) => { cfg.mute = !cfg.mute; saveCfg(); e.currentTarget.textContent = cfg.mute ? 'Unmute' : 'Mute'; e.currentTarget.classList.toggle('muted-on', cfg.mute); },
+            }, cfg.mute ? 'Unmute' : 'Mute'))),
+        bigPic));
+  }
+
+  function renderWarmups() {
+    const page = h('article', { class: 'page hub' });
+    appendAll(page, 
+      hubHead('Warm-ups'),
+      h('section', { class: 'block' }, h('div', { class: 'warmup-list' }, chordChangesCard(), WARMUPS.map(warmupCard))));
+    return page;
+  }
+
+  // ---------- tone ----------
+  const GUITAR_TYPES = { acoustic: 'Acoustic', electric: 'Electric', both: 'Acoustic + Electric' };
+  const KNOBS = [['gain', 'Gain'], ['bass', 'Bass'], ['mid', 'Mid'], ['treble', 'Treble'], ['presence', 'Presence'], ['reverb', 'Reverb'], ['volume', 'Volume']];
+  const PICKUPS = ['Neck', 'Neck + Mid', 'Middle', 'Mid + Bridge', 'Bridge', 'Neck + Bridge'];
+  const PEDALS = ['Tuner', 'Wah', 'Compressor', 'Boost', 'Overdrive', 'Distortion', 'Fuzz', 'Octave', 'EQ', 'Chorus', 'Phaser', 'Flanger', 'Vibe', 'Tremolo', 'Delay', 'Reverb', 'Looper', 'Volume'];
+  const ACOUSTIC_FIELDS = [
+    ['guitar', 'Guitar', 'Dreadnought, parlor, 12-string…', 'acoustic-guitars'],
+    ['strings', 'Strings', 'Light (12s)', 'acoustic-strings'],
+    ['pick', 'Pick', 'Medium (.73)', 'picks'],
+    ['playing', 'Playing', 'Strummed, fingerpicked…', 'playing-styles'],
+  ];
+  const DATALISTS = {
+    'acoustic-guitars': ['Dreadnought', 'Concert / OM', 'Jumbo', 'Parlor', '12-string', 'Classical (nylon)'],
+    'acoustic-strings': ['Extra light (10s)', 'Custom light (11s)', 'Light (12s)', 'Medium (13s)', 'Silk & steel', 'Nylon'],
+    picks: ['Thin (.46)', 'Medium (.60)', 'Medium (.73)', 'Heavy (.88)', 'Extra heavy (1.0+)', 'Fingers', 'Thumb pick'],
+    'playing-styles': ['Strummed', 'Fingerpicked', 'Hybrid (pick + fingers)', 'Travis picking', 'Palm muted'],
+    'electric-guitars': ['Strat-style (single coils)', 'Tele-style', 'Les Paul-style (humbuckers)', 'SG-style', 'Semi-hollow', 'Offset (Jazzmaster/Jaguar)'],
+    pedals: PEDALS,
+  };
+  const TONE_PRESETS = {
+    acoustic: [
+      { name: 'Strum', strings: 'Light (12s)', pick: 'Medium (.73)', playing: 'Strummed' },
+      { name: 'Fingerpicked', strings: 'Light (12s)', pick: 'Fingers', playing: 'Fingerpicked' },
+    ],
+    electric: [
+      { name: 'Clean', pickup: 'Neck', knobs: { gain: 2, bass: 5, mid: 5, treble: 6, presence: 5, reverb: 3, volume: 5 } },
+      { name: 'Crunch', pickup: 'Bridge', knobs: { gain: 5, bass: 5, mid: 6, treble: 6, presence: 5, reverb: 2, volume: 5 } },
+      { name: 'Lead', pickup: 'Neck', knobs: { gain: 7, bass: 5, mid: 7, treble: 5, presence: 5, reverb: 3, volume: 6 }, pedals: [{ name: 'Overdrive', settings: 'drive 4, level 6' }, { name: 'Delay', settings: 'short, low mix' }] },
+    ],
+  };
+
+  function normalizeTone(t, fallbackKind) {
+    t = t || {};
+    const knobs = {};
+    for (const [k] of KNOBS) knobs[k] = Math.max(0, Math.min(10, num(t.knobs && t.knobs[k], 5)));
+    return {
+      id: t.id || uid(),
+      name: str(t.name),
+      kind: t.kind === 'electric' || t.kind === 'acoustic' ? t.kind : fallbackKind || 'acoustic',
+      guitar: str(t.guitar), strings: str(t.strings), pick: str(t.pick), playing: str(t.playing),
+      pickup: str(t.pickup), amp: str(t.amp), knobs,
+      pedals: (t.pedals || []).filter(Boolean).map((p) => ({ id: p.id || uid(), name: str(p.name), settings: str(p.settings), on: p.on !== false })),
+      notes: str(t.notes),
+    };
+  }
+
+  const defaultToneKind = (song) => (song.instrument === 'electric' ? 'electric' : 'acoustic');
+
+  function toneSummary(t) {
+    if (t.kind === 'acoustic') return [t.guitar, t.strings && `${t.strings} strings`, t.pick && `pick: ${t.pick}`, t.playing].filter(Boolean).join(' · ');
+    const chain = t.pedals.filter((p) => p.on && p.name).map((p) => p.name);
+    return [t.guitar, t.pickup && `${t.pickup} pickup`, t.amp, `gain ${t.knobs.gain}`, chain.length && chain.join(' → ')].filter(Boolean).join(' · ');
+  }
+
+  /** Drawn knob: 0 points down-left, 10 points down-right. */
+  function knobSVG(v) {
+    const a = (-135 + (v / 10) * 270) * (Math.PI / 180);
+    const x = 20 + Math.sin(a) * 12, y = 20 - Math.cos(a) * 12;
+    return `<svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><circle cx="20" cy="20" r="16" class="knob-body"/><line x1="20" y1="20" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" class="knob-pointer"/></svg>`;
+  }
+
+  function knobControl(t, key, label, editable) {
+    const face = h('div', { class: 'knob-face', html: knobSVG(t.knobs[key]) });
+    const val = h('span', { class: 'knob-val' }, String(t.knobs[key]));
+    return h('label', { class: 'knob' },
+      face,
+      editable
+        ? h('input', {
+            type: 'range', min: 0, max: 10, step: 0.5, value: t.knobs[key], 'aria-label': label,
+            oninput: (e) => { t.knobs[key] = +e.target.value; face.innerHTML = knobSVG(t.knobs[key]); val.textContent = String(t.knobs[key]); save(); },
+          })
+        : null,
+      h('span', { class: 'knob-label' }, label, ' ', val));
+  }
+
+  function toneField(t, key, label, placeholder, list, editable) {
+    return h('label', { class: 'tone-field' },
+      h('span', { class: 'tone-field-label' }, label),
+      editable
+        ? h('input', { value: t[key], placeholder, list, oninput: (e) => { t[key] = e.target.value; save(); } })
+        : h('span', { class: 'tone-field-value' }, t[key] || '—'));
+  }
+
+  function pedalChain(song, t, editable) {
+    const wrap = h('div', { class: 'pedals' });
+    const draw = () => {
+      const chain = t.pedals.filter((p) => p.on && p.name).map((p) => p.name);
+      const rows = [h('div', { class: 'chain-line' }, ['Guitar', ...chain, 'Amp'].map((n, i, all) => [h('span', { class: 'chain-node' + (i === 0 || i === all.length - 1 ? ' end' : '') }, n), i < all.length - 1 ? h('span', { class: 'chain-arrow' }, '→') : null]))];
+      if (editable) {
+        t.pedals.forEach((p, i) => {
+          rows.push(h('div', { class: 'pedal-row' + (p.on ? '' : ' off') },
+            h('label', { class: 'check', title: 'On / off' }, h('input', { type: 'checkbox', checked: p.on, onchange: (e) => { p.on = e.target.checked; save(); draw(); } })),
+            h('input', { class: 'pedal-name', value: p.name, placeholder: 'Pedal', list: 'pedals', oninput: (e) => { p.name = e.target.value; save(); draw(); }, onchange: draw }),
+            h('input', { class: 'pedal-settings', value: p.settings, placeholder: 'Settings, e.g. drive 4, tone 6', oninput: (e) => { p.settings = e.target.value; save(); } }),
+            iconBtn('↑', 'Earlier in the chain', i === 0, () => { [t.pedals[i - 1], t.pedals[i]] = [t.pedals[i], t.pedals[i - 1]]; save(); draw(); }),
+            iconBtn('↓', 'Later in the chain', i === t.pedals.length - 1, () => { [t.pedals[i + 1], t.pedals[i]] = [t.pedals[i], t.pedals[i + 1]]; save(); draw(); }),
+            iconBtn('✕', 'Remove pedal', false, () => { t.pedals.splice(i, 1); save(); draw(); })));
+        });
+        rows.push(h('button', { class: 'btn small', type: 'button', onclick: () => { t.pedals.push({ id: uid(), name: '', settings: '', on: true }); save(); draw(); wrap.querySelector('.pedal-row:last-of-type .pedal-name')?.focus(); } }, '+ Pedal'));
+      } else {
+        for (const p of t.pedals.filter((x) => x.on && x.name && x.settings)) rows.push(h('div', { class: 'pedal-note' }, h('b', null, p.name), ': ', p.settings));
+      }
+      wrap.replaceChildren(...rows);
+    };
+    draw();
+    return wrap;
+  }
+
+  function toneCard(song, t, editable) {
+    const body = h('div', { class: 'tone-body' });
+    const drawBody = () => {
+      const parts = [];
+      if (t.kind === 'acoustic') {
+        parts.push(h('div', { class: 'tone-fields' }, ACOUSTIC_FIELDS.map(([k, label, ph, list]) => toneField(t, k, label, ph, list, editable))));
+      } else {
+        parts.push(h('div', { class: 'tone-fields' },
+          toneField(t, 'guitar', 'Guitar', 'Strat, Les Paul…', 'electric-guitars', editable),
+          toneField(t, 'amp', 'Amp', 'Fender-style clean, Marshall-style crunch…', null, editable),
+          toneField(t, 'pick', 'Pick', 'Medium (.73)', 'picks', editable)));
+        parts.push(h('div', { class: 'pickup-row' },
+          h('span', { class: 'tone-field-label' }, 'Pickup'),
+          PICKUPS.map((p) => h(editable ? 'button' : 'span', {
+            class: 'pickup' + (t.pickup === p ? ' on' : ''), type: editable ? 'button' : null,
+            onclick: editable ? () => { t.pickup = t.pickup === p ? '' : p; save(); drawBody(); } : null,
+          }, p))));
+        parts.push(h('div', { class: 'knobs' }, KNOBS.map(([k, label]) => knobControl(t, k, label, editable))));
+        if (editable || t.pedals.length) parts.push(h('div', { class: 'tone-sub' }, h('span', { class: 'tone-field-label' }, 'Pedals, in order'), pedalChain(song, t, editable)));
+      }
+      parts.push(editable
+        ? h('textarea', { class: 'lyrics tone-notes', rows: 2, placeholder: 'Tone notes: what to listen for, where it changes…', value: t.notes, oninput: (e) => { t.notes = e.target.value; save(); } })
+        : t.notes ? h('p', { class: 'sheet-notes' }, t.notes) : null);
+      body.replaceChildren(...parts.filter(Boolean));
+    };
+    drawBody();
+    const kindSeg = h('div', { class: 'kind-seg' },
+      ['acoustic', 'electric'].map((k) => h(editable ? 'button' : 'span', {
+        class: t.kind === k ? 'active' : '', type: editable ? 'button' : null,
+        onclick: editable ? () => { t.kind = k; save(); kindSeg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('active', ['acoustic', 'electric'][i] === k)); drawBody(); refreshSectionStrums(); } : null,
+      }, GUITAR_TYPES[k])));
+    return h('div', { class: 'tone-card ' + t.kind, 'data-tid': t.id },
+      h('div', { class: 'pattern-head' },
+        editable
+          ? h('input', { class: 'pattern-name', value: t.name, placeholder: 'Tone name', oninput: (e) => { t.name = e.target.value; save(); refreshToneSelects(song); } })
+          : h('div', { class: 'sheet-pattern-name' }, t.name || 'Tone'),
+        editable ? kindSeg : h('span', { class: 'chip tone-chip ' + t.kind }, GUITAR_TYPES[t.kind]),
+        h('span', { class: 'spacer' }),
+        editable ? h('button', { class: 'btn small ghost', type: 'button', onclick: () => deleteTone(song, t) }, 'Delete') : null),
+      body);
+  }
+
+  function addTone(song, kind, preset) {
+    const t = normalizeTone({ ...(preset || {}), name: preset ? preset.name : `Tone ${song.tones.length + 1}`, kind }, kind);
+    song.tones.push(t);
+    save();
+    renderTonesCard(song);
+    refreshToneSelects(song);
+  }
+
+  function deleteTone(song, t) {
+    const users = song.sections.filter((s) => s.toneId === t.id);
+    askConfirm({ need: users.length > 0, title: 'Delete tone?', message: `"${t.name || 'This tone'}" is used by ${users.length} section(s). Delete it anyway?` }, () => {
+      song.tones = song.tones.filter((x) => x !== t);
+      users.forEach((s) => (s.toneId = ''));
+      song.tracks.forEach((tr) => { if (tr.toneId === t.id) tr.toneId = ''; });
+      save();
+      renderTonesCard(song);
+      refreshToneSelects(song);
+    });
+  }
+
+  function renderTonesCard(song) {
+    const card = $('#tones-card');
+    if (!card) return;
+    card.innerHTML = '';
+    const kinds = song.instrument === 'both' ? ['acoustic', 'electric'] : [defaultToneKind(song)];
+    const addSel = h('select', {
+      class: 'btn small',
+      onchange: (e) => {
+        const [kind, i] = e.target.value.split(':');
+        if (kind) addTone(song, kind, i === 'blank' ? null : TONE_PRESETS[kind][+i]);
+      },
+    }, h('option', { value: '' }, '+ Add tone…'),
+      kinds.map((k) => h('optgroup', { label: GUITAR_TYPES[k] },
+        h('option', { value: `${k}:blank` }, `Blank ${GUITAR_TYPES[k].toLowerCase()} tone`),
+        TONE_PRESETS[k].map((p, i) => h('option', { value: `${k}:${i}` }, p.name)))));
+    card.append(blockHead('Tone', 'teal', song.instrument === 'electric'
+      ? 'Pickup, amp knobs and pedals. Give each section the tone it uses.'
+      : song.instrument === 'both' ? 'Acoustic and electric tones. Give each section the one it uses.'
+        : 'Guitar, strings, pick and how you play it. Give each section the tone it uses.', addSel));
+    const list = h('div', { class: 'tone-list' });
+    if (!song.tones.length) list.append(h('p', { class: 'muted' }, 'No tones yet. Add one to note how this song should sound.'));
+    for (const t of song.tones) list.append(toneCard(song, t, true));
+    card.append(list);
+  }
+
+  function toneOptions(song) {
+    return [h('option', { value: '' }, '— none —'), ...song.tones.map((t) => h('option', { value: t.id }, t.name || 'Untitled tone'))];
+  }
+
+  function refreshToneSelects(song) {
+    const tsel = document.querySelector('.track-tone-select');
+    const cur = currentTrack(song);
+    if (tsel && cur) {
+      tsel.replaceChildren(...toneOptions(song));
+      tsel.value = cur.toneId || '';
+    }
+    document.querySelectorAll('.section[data-sid]').forEach((el) => {
+      const s = song.sections.find((x) => x.id === el.dataset.sid);
+      const sel = el.querySelector('.tone-select');
+      if (!s || !sel) return;
+      sel.replaceChildren(...toneOptions(song));
+      sel.value = s.toneId || '';
+    });
+  }
+
+  // Tone tab: a short guide plus songs by guitar type and every tone in your songs.
+  const TONE_GUIDE = {
+    acoustic: [
+      ['Body size', 'Big bodies (dreadnought, jumbo) give a bassy, loud strum. Small bodies (parlor, concert) sound tighter and suit fingerpicking.'],
+      ['Strings', 'Lighter strings are easier to play but thinner sounding. Heavier strings are louder and fuller. Old strings go dull, so change them often.'],
+      ['Pick', 'A thin pick gives a bright, papery strum. A heavy pick gives more body and control for single notes. Bare fingers are the warmest.'],
+      ['Where you strum', 'Near the bridge is brighter and tighter. Over the sound hole or neck is rounder and warmer.'],
+      ['Capo', 'Moves the key up and keeps open-string ring. Higher capo positions sound brighter and more jangly.'],
+    ],
+    electric: [
+      ['Pickups', 'Single coils (Strat, Tele) are bright and clear. Humbuckers (Les Paul, SG) are thicker and louder with less hum.'],
+      ['Pickup position', 'Neck is warm and round, good for leads and blues. Bridge is bright and biting, good for rhythm and rock. In-between settings are glassy and funky.'],
+      ['Gain', 'Clean, then crunch, then high gain. Less gain than you think usually sounds bigger and clearer.'],
+      ['EQ knobs', 'Bass adds thump. Mid helps you cut through a band. Treble adds bite and sparkle. Presence adds top-end air.'],
+      ['Volume knob', 'Rolling back the guitar volume cleans up a dirty amp without touching the pedals.'],
+      ['Pedal order', 'A common order: tuner, wah, compressor, overdrive or distortion, modulation (chorus, phaser), delay, reverb.'],
+    ],
+  };
+
+  function renderToneHub() {
+    const page = h('article', { class: 'page hub' });
+    appendAll(page, hubHead('Tone', 'How acoustic and electric guitars get their sound, plus every tone saved in your songs.'));
+    const byType = (k) => songs.filter((s) => s.instrument === k || s.instrument === 'both');
+    appendAll(page, h('div', { class: 'guide-cols' },
+      ['acoustic', 'electric'].map((k) => {
+        const list = byType(k);
+        return h('section', { class: 'guide-col ' + k },
+          h('div', { class: 'guide-head' }, boxLabel(GUITAR_TYPES[k], k === 'acoustic' ? 'orange' : 'teal'), h('span', { class: 'spacer' }),
+            h('div', { class: 'used-in' }, songLinks(sortByTitle(list).map((song) => ({ song })), 'No songs yet'))),
+          h('dl', { class: 'guide' }, TONE_GUIDE[k].map(([term, text]) => [h('dt', null, term), h('dd', null, text)])));
+      })));
+    const all = [];
+    for (const s of sortByTitle(songs)) for (const t of s.tones) all.push({ s, t });
+    appendAll(page, h('section', { class: 'block' },
+      blockHead('Tones in your songs', 'purple', all.length ? null : 'Add tones on a song page and they show up here.'),
+      all.length
+        ? limitedGrid('tone-hub', 'tone-summary-grid', all, ({ s, t }) =>
+            h('button', { class: 'tone-summary ' + t.kind, type: 'button', onclick: () => openSong(s.id) },
+              h('span', { class: 'tone-summary-name' }, t.name || 'Tone', h('span', { class: 'chip' }, GUITAR_TYPES[t.kind])),
+              h('span', { class: 'tone-summary-song' }, s.title || 'Untitled'),
+              h('span', { class: 'tone-summary-text' }, toneSummary(t) || 'No details yet')), 12)
+        : null));
+    return page;
+  }
+
+  // ---------- tracks ----------
+  // Extra parts of a song (lead, solo, riffs) beside the main rhythm/chords view.
+  const TRACK_ROLES = ['Lead guitar', 'Rhythm guitar', 'Solo', 'Riff', 'Fingerpicking', 'Slide', 'Harmony guitar', 'Bass'];
+  const TAB_TEMPLATE = 'e|----------------|\nB|----------------|\nG|----------------|\nD|----------------|\nA|----------------|\nE|----------------|';
+  const activeTrack = new Map(); // song id -> track id; missing = rhythm view
+
+  function normalizeTrack(t) {
+    t = t || {};
+    return {
+      id: t.id || uid(),
+      name: str(t.name),
+      toneId: str(t.toneId),
+      notes: str(t.notes),
+      parts: (t.parts || []).filter(Boolean).map((p) => ({ id: p.id || uid(), name: str(p.name), tab: str(p.tab), notes: str(p.notes) })),
+    };
+  }
+
+  function currentTrack(song) {
+    const id = activeTrack.get(song.id);
+    return song.tracks.find((t) => t.id === id) || null;
+  }
+
+  function switchTrack(song, id) {
+    stopPattern();
+    activeTrack.set(song.id, id);
+    const main = $('#main');
+    const y = main.scrollTop;
+    renderMain();
+    main.scrollTop = y;
+  }
+
+  function trackBar(song, editable) {
+    const cur = currentTrack(song);
+    const tabBtn = (t) => h('button', {
+      class: 'track-tab' + ((t ? cur === t : !cur) ? ' active' : ''), type: 'button',
+      onclick: () => switchTrack(song, t ? t.id : 'rhythm'),
+    }, t ? t.name || 'Untitled track' : 'Rhythm · chords');
+    return h('nav', { class: 'track-bar', 'aria-label': 'Tracks' },
+      tabBtn(null),
+      song.tracks.map(tabBtn),
+      editable ? h('button', { class: 'track-tab add', type: 'button', title: 'Add a track, like lead guitar or a solo', onclick: () => addTrack(song) }, '+ Track') : null);
+  }
+
+  function addTrack(song) {
+    const names = song.tracks.map((t) => t.name);
+    const name = ['Lead guitar', 'Solo', 'Riff'].find((n) => !names.includes(n)) || `Track ${song.tracks.length + 2}`;
+    const t = normalizeTrack({ name, parts: [{ name: name === 'Solo' ? 'Solo' : 'Main riff', tab: TAB_TEMPLATE }] });
+    song.tracks.push(t);
+    save();
+    switchTrack(song, t.id);
+  }
+
+  function deleteTrack(song, t) {
+    const hasWork = t.parts.some((p) => p.tab.replace(/[eBGDAE|\-\s]/g, '') || p.notes.trim());
+    askConfirm({ need: hasWork, title: 'Delete track?', message: `Delete the "${t.name || 'untitled'}" track and its tabs?` }, () => {
+      song.tracks = song.tracks.filter((x) => x !== t);
+      save();
+      switchTrack(song, 'rhythm');
+    });
+  }
+
+  const fitRows = (ta) => { ta.rows = Math.max(6, ta.value.split('\n').length); };
+
+  function partCard(song, t, p, i, editable, redraw) {
+    if (!editable) {
+      return h('div', { class: 'sheet-section part' },
+        h('div', { class: 'sheet-section-head' }, h('h3', null, p.name || 'Part')),
+        p.tab.trim() ? h('pre', { class: 'tab-view' }, p.tab) : null,
+        p.notes ? h('pre', { class: 'sheet-lyrics' }, p.notes) : null);
+    }
+    const ta = h('textarea', {
+      class: 'tab-input', spellcheck: false, wrap: 'off', value: p.tab, placeholder: TAB_TEMPLATE,
+      oninput: (e) => { p.tab = e.target.value; fitRows(e.target); save(); },
+    });
+    fitRows(ta);
+    return h('div', { class: 'section part' },
+      h('div', { class: 'section-head' },
+        h('input', { class: 'section-name', list: 'section-names', value: p.name, placeholder: 'Part', oninput: (e) => { p.name = e.target.value; save(); } }),
+        h('span', { class: 'spacer' }),
+        iconBtn('↑', 'Move up', i === 0, () => { [t.parts[i - 1], t.parts[i]] = [t.parts[i], t.parts[i - 1]]; save(); redraw(); }),
+        iconBtn('↓', 'Move down', i === t.parts.length - 1, () => { [t.parts[i + 1], t.parts[i]] = [t.parts[i], t.parts[i + 1]]; save(); redraw(); }),
+        iconBtn('⧉', 'Duplicate', false, () => { t.parts.splice(i + 1, 0, { ...p, id: uid() }); save(); redraw(); }),
+        iconBtn('✕', 'Delete part', false, () => {
+          askConfirm({ need: !!(p.tab.replace(/[eBGDAE|\-\s]/g, '') || p.notes.trim()), title: 'Delete part?', message: `Delete "${p.name || 'this part'}"?` }, () => {
+            const at = t.parts.indexOf(p);
+            if (at >= 0) t.parts.splice(at, 1);
+            save(); redraw();
+          });
+        })),
+      ta,
+      h('div', { class: 'part-tools' },
+        h('button', {
+          class: 'btn small ghost', type: 'button', title: 'Add another tab staff below',
+          onclick: () => { p.tab = (p.tab.trimEnd() ? p.tab.trimEnd() + '\n\n' : '') + TAB_TEMPLATE; ta.value = p.tab; fitRows(ta); save(); ta.focus(); },
+        }, '+ Staff'),
+        h('span', { class: 'hint' }, 'Numbers are frets. h = hammer-on, p = pull-off, b = bend, / \\ = slide, ~ = vibrato.')),
+      h('textarea', { class: 'lyrics', rows: 2, placeholder: 'Notes for this part: counting, where it comes in, video timestamp…', value: p.notes, oninput: (e) => { p.notes = e.target.value; save(); } }));
+  }
+
+  function renderTrackView(song, t, editable) {
+    const parts = h('div', { class: 'section-list' });
+    const drawParts = () => parts.replaceChildren(...(t.parts.length
+      ? t.parts.map((p, i) => partCard(song, t, p, i, editable, drawParts))
+      : [h('p', { class: 'muted' }, editable ? 'Add a part: an intro lick, a riff, a solo…' : 'No parts yet.')]));
+    drawParts();
+    const tone = song.tones.find((x) => x.id === t.toneId);
+    return h('section', { class: 'block track-view' },
+      editable
+        ? h('div', { class: 'track-head' },
+            h('input', { class: 'track-name', list: 'track-roles', value: t.name, placeholder: 'Track name', oninput: (e) => { t.name = e.target.value; save(); const b = document.querySelector('.track-tab.active'); if (b) b.textContent = t.name || 'Untitled track'; } }),
+            h('label', { class: 'strum-label' }, 'tone ',
+              h('select', { class: 'track-tone-select mini-select', value: t.toneId || '', onchange: (e) => { t.toneId = e.target.value; save(); } }, toneOptions(song))),
+            h('span', { class: 'spacer' }),
+            h('button', { class: 'btn small danger', type: 'button', onclick: () => deleteTrack(song, t) }, 'Delete track'))
+        : h('div', { class: 'track-head' }, h('h2', { class: 'track-title' }, t.name || 'Track'), tone ? h('span', { class: 'chip tone-chip ' + tone.kind }, `tone: ${tone.name || 'Tone'}`) : null),
+      editable
+        ? h('textarea', { class: 'lyrics', rows: 2, placeholder: 'About this track: who plays it, tips, what to practice first…', value: t.notes, oninput: (e) => { t.notes = e.target.value; save(); } })
+        : t.notes ? h('p', { class: 'sheet-notes' }, t.notes) : null,
+      parts,
+      editable
+        ? h('div', { class: 'add-row' }, ['Intro', 'Riff', 'Verse', 'Chorus', 'Solo', 'Outro'].map((n) =>
+            h('button', { class: 'btn small', type: 'button', onclick: () => { t.parts.push({ id: uid(), name: n, tab: TAB_TEMPLATE, notes: '' }); save(); drawParts(); } }, '+ ' + n)))
+        : null);
+  }
+
+  // ---------- settings ----------
+  let installPrompt = null; // the browser's "install app" offer, when it makes one
+
+  function renderSettings() {
+    const page = h('article', { class: 'page hub settings' });
+    const row = (label, ...controls) => h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, label), h('div', { class: 'set-controls' }, controls));
+    const seg = (value, options, onPick) => h('div', { class: 'seg kind-pick' }, options.map(([v, l]) =>
+      h('button', { type: 'button', class: value === v ? 'active library' : '', onclick: () => onPick(v) }, l)));
+    const set = (patch) => { Object.assign(prefs, patch); savePrefs(); renderMain(); };
+
+    const vol = h('input', { type: 'range', min: 0, max: 100, value: Math.round(volumeLevel() * 100), class: 'vol-range', 'aria-label': 'Volume',
+      oninput: (e) => {
+        prefs.volume = +e.target.value / 100;
+        volOut.textContent = e.target.value + '%';
+        if (audio.master) audio.master.gain.value = prefs.volume;
+      },
+      onchange: () => { savePrefs(); playChordName(null, 'G'); } });
+    const volOut = h('span', { class: 'set-value' }, Math.round(volumeLevel() * 100) + '%');
+
+    const storageLine = h('span', { class: 'set-value' }, '…');
+    const kb = Math.round(([STORE_KEY, PREFS_KEY, LIBRARY_KEY].reduce((n, k) => n + (localStorage.getItem(k) || '').length, 0)) / 1024);
+    const mine = songs.filter((x) => songKind(x) === 'mine').length;
+    storageLine.textContent = `${songs.length} songs (${mine} of your own) · ${kb} KB`;
+    if (navigator.storage && navigator.storage.persisted) {
+      navigator.storage.persisted().then((p) => { storageLine.textContent += p ? ' · protected from clean-up' : ''; });
+    }
+    const missingPresets = typeof STARTER_SONGS === 'undefined' ? [] : STARTER_SONGS.filter((r) => !songs.some((x) => x.id === r.id));
+
+    appendAll(page,
+      hubHead('Settings'),
+      h('section', { class: 'block' }, boxLabel('Sound', 'blue'),
+        row('Volume', vol, volOut)),
+      h('section', { class: 'block' }, boxLabel('Songs', 'pink'),
+        row('Open songs in', seg(openView(), [['sheet', 'Sheet'], ['edit', 'Edit']], (v) => set({ openView: v }))),
+        row('Strum patterns click along', seg(prefs.metronome ? 'on' : 'off', [['on', 'On'], ['off', 'Off']], (v) => set({ metronome: v === 'on' })))),
+      h('section', { class: 'block' }, boxLabel('Your data', 'green'),
+        h('p', { class: 'hint' }, 'Songs save automatically in this browser. Back up now and then to keep a copy, or to move to another computer.'),
+        row('Saved', storageLine),
+        row('Backup',
+          h('button', { class: 'btn', type: 'button', onclick: downloadBackup }, 'Download backup'),
+          h('button', { class: 'btn', type: 'button', onclick: () => $('#restore-file').click() }, 'Restore from file')),
+        row('Song library',
+          missingPresets.length
+            ? h('button', { class: 'btn', type: 'button', onclick: () => {
+                for (const r of missingPresets) songs.push(normalizeSong(JSON.parse(JSON.stringify(r))));
+                persist();
+                renderAll();
+                toast(`Added back ${missingPresets.length} library song${missingPresets.length > 1 ? 's' : ''}.`);
+              } }, `Add back ${missingPresets.length} deleted preset song${missingPresets.length > 1 ? 's' : ''}`)
+            : h('span', { class: 'set-value' }, 'All 10 preset songs are here')),
+        row('Start over',
+          h('button', { class: 'btn danger', type: 'button', onclick: () => askConfirm({
+            title: 'Delete everything?',
+            message: 'This removes all your songs, chords, progressions and settings from this browser. Download a backup first if you might want them.',
+            ok: 'Delete everything',
+          }, () => {
+            for (const k of [STORE_KEY, PREFS_KEY, LIBRARY_KEY]) localStorage.removeItem(k);
+            location.reload();
+          }) }, 'Delete all data'))),
+      h('section', { class: 'block' }, boxLabel('App', 'orange'),
+        row('Install',
+          installPrompt
+            ? h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+                installPrompt.prompt();
+                await installPrompt.userChoice;
+                installPrompt = null;
+                renderMain();
+              } }, `Install ${APP_NAME} as an app`)
+            : h('span', { class: 'set-value' }, window.matchMedia('(display-mode: standalone)').matches
+              ? 'Running as an installed app'
+              : 'Chrome or Edge: the install icon in the address bar. Safari on Mac: File → Add to Dock. iPhone or iPad: Share → Add to Home Screen.')),
+        row('Tour', h('button', { class: 'btn', type: 'button', onclick: () => showTour(0) }, 'Show the tour again')),
+        row('About', h('span', { class: 'set-value' }, `${APP_NAME} ${APP_VERSION} · `, h('a', { href: REPO_URL, target: '_blank', rel: 'noopener' }, 'GitHub'), ' · free and open source (MIT)'))));
+    return page;
+  }
+
+  // ---------- tour ----------
+  const TOUR = [
+    { title: `Welcome to ${APP_NAME}`, text: 'A notebook for guitar songs. Learn songs by other artists, write your own, and practice in between. Everything saves on its own.' },
+    { title: 'Song library & My songs', text: 'The Song library starts with 10 songs to play. "+ Add song" puts a new song in the library, or in My songs if you wrote it.' },
+    { title: 'Sheet and Edit', text: 'Songs open as a sheet to play from. Edit to change chords, strums and lyrics. Click any chord to hear it, or draw your own shape.' },
+    { title: 'Write and play sections', text: 'Type chords with | between bars, or put them in the lyrics like [G]this. ▶ Play hears a section at the song tempo. Transpose sits on the sheet.' },
+    { title: 'Practice', text: 'Scales, Warm-ups with a chord-change drill, Theory with the fretboard and circle of fifths, and Tunings with a built-in tuner.' },
+    { title: 'Keep your songs safe', text: 'Your songs live in this browser. Settings has Back up and Restore, and a button to install the app.' },
+  ];
+
+  function showTour(step) {
+    const i = Math.max(0, Math.min(TOUR.length - 1, step));
+    const s = TOUR[i];
+    const done = () => { prefs.tourDone = true; savePrefs(); modalOnDismiss = null; closeModal(); };
+    const last = i === TOUR.length - 1;
+    const nextBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => (last ? done() : showTour(i + 1)) }, last ? "Let's play" : 'Next');
+    openModal(s.title,
+      h('div', { class: 'modal-body tour' },
+        h('p', { class: 'confirm-text' }, s.text),
+        h('div', { class: 'tour-dots' }, TOUR.map((_, k) => h('span', { class: 'tour-dot' + (k === i ? ' on' : '') })))),
+      [i ? h('button', { class: 'btn ghost', type: 'button', onclick: () => showTour(i - 1) }, 'Back') : h('button', { class: 'btn ghost', type: 'button', onclick: done }, 'Skip'),
+        h('span', { class: 'spacer' }), nextBtn]);
+    modalOnDismiss = () => { prefs.tourDone = true; savePrefs(); };
+    setTimeout(() => nextBtn.focus(), 0);
+  }
+
+  // ---------- boot ----------
+  function init() {
+    load();
+    if (loadProblem) setTimeout(() => toast(loadProblem), 500);
+    $('#section-names').append(...SECTION_NAMES.map((n) => h('option', { value: n })));
+    $('#key-names').append(...KEY_NAMES.flatMap((k) => [h('option', { value: k }), h('option', { value: k + 'm' })]));
+    $('#search').addEventListener('input', renderSongList);
+    $('#filter-artist').addEventListener('change', renderSongList);
+    $('#filter-genre').addEventListener('change', renderSongList);
+    $('#filter-guitar').addEventListener('change', renderSongList);
+    document.body.append(h('datalist', { id: 'track-roles' }, TRACK_ROLES.map((v) => h('option', { value: v }))));
+    for (const [id, values] of Object.entries(DATALISTS)) {
+      document.body.append(h('datalist', { id }, values.map((v) => h('option', { value: v }))));
+    }
+    $('#new-song').addEventListener('click', () => newSong());
+    $('#settings-btn').addEventListener('click', () => { focusTuning = null; setTab('settings'); });
+    const restoreInput = $('#restore-file');
+    restoreInput.addEventListener('change', () => { if (restoreInput.files[0]) restoreBackup(restoreInput.files[0]); restoreInput.value = ''; });
+    $('#brand').addEventListener('click', () => { focusTuning = null; setTab('home'); });
+    document.querySelectorAll('#tabs button').forEach((b) =>
+      b.addEventListener('click', () => {
+        focusTuning = null;
+        if (b.dataset.tab === 'songs' && !current() && songs.length) currentId = songs[0].id;
+        setTab(b.dataset.tab);
+      }));
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (openPop) closePopover();
+      else closeModal();
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (openPop && !openPop.contains(e.target) && !openPop._owner.contains(e.target)) closePopover();
+    });
+    $('#main').addEventListener('scroll', closePopover, { passive: true });
+    window.addEventListener('resize', closePopover);
+    receiveTransfer();
+    renderTabs();
+    renderAll();
+    if (!prefs.tourDone) setTimeout(() => showTour(0), 400);
+    // Ask the browser not to clear saved songs when space runs low.
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    // Offline support and "install as app" (needs http/https, not file://).
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      installPrompt = e;
+      if (tab === 'settings') renderMain();
+    });
+  }
+
+  init();
+})();

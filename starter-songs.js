@@ -1,0 +1,256 @@
+/* Six String Notebook — the Song library: starter songs added once to each library.
+ * One song per genre. Chords and strumming only, no lyrics. Tempos are approximate.
+ * Pattern text: D = down, U = up, X = mute, space = skipped strum.
+ * Tones are starting points to tweak by ear, not the records' exact gear.
+ * Links: the Spotify track and one free YouTube lesson (by other teachers). */
+const STARTER_SONGS = [
+  {
+    id: 'starter-sweet-home',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/7e89621JPkKaeDSTQ3avtg', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=hfimTRHpowk', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'electric',
+    tones: [{ id: 't1', name: 'Bright crunch', kind: 'electric', guitar: 'Strat-style (single coils)', pickup: 'Neck + Mid', amp: 'Clean amp just starting to break up', knobs: { gain: 4, bass: 5, mid: 6, treble: 7, presence: 6, reverb: 2, volume: 6 }, notes: 'Bright and a little gritty. Pick hard for more bite.' }],
+    title: 'Sweet Home Alabama',
+    artist: 'Lynyrd Skynyrd',
+    genre: 'Classic Rock',
+    key: 'D',
+    bpm: 98,
+    notes: 'The whole song is the D | C G loop. The record plays it as a riff; strumming the chords works well for singing along.',
+    patterns: [{ id: 'p1', name: 'Loop strum', text: 'D DU UDU' }],
+    sections: [
+      { name: 'Intro', progression: 'D | Cadd9 G | D | Cadd9 G', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Verse', progression: 'D | Cadd9 G | D | Cadd9 G', patternId: 'p1', toneId: 't1', repeat: 4 },
+      { name: 'Chorus', progression: 'D | Cadd9 G | D | Cadd9 G', patternId: 'p1', toneId: 't1', repeat: 4 },
+    ],
+  },  {
+    id: 'starter-wonderwall',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/0SQzbwtclfXL9vMrb8tepS', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=HpSxiBIT74Y', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'acoustic',
+    tones: [{ id: 't1', name: 'Driving strum', kind: 'acoustic', guitar: 'Dreadnought', strings: 'Light (12s)', pick: 'Medium (.60)', playing: 'Strummed', notes: 'Busy, even strumming. Keep the ring and pinky on the B and e strings the whole time.' }],
+    title: 'Wonderwall',
+    artist: 'Oasis',
+    genre: 'Britpop',
+    key: 'F#m',
+    capo: 2,
+    bpm: 87,
+    notes: 'Capo 2 and play Em shapes. Fingers 3 and 4 stay on the 3rd fret of the B and e strings for every chord, which is what gives the song its drone.',
+    chords: {
+      Em7: { frets: [0, 2, 2, 2, 3, 3], baseFret: 1 },
+      G: { frets: [3, 2, 0, 0, 3, 3], baseFret: 1 },
+      Dsus4: { frets: [-1, -1, 0, 2, 3, 3], baseFret: 1 },
+      A7sus4: { frets: [-1, 0, 2, 2, 3, 3], baseFret: 1 },
+      Cadd9: { frets: [-1, 3, 2, 0, 3, 3], baseFret: 1 },
+    },
+    patterns: [{ id: 'p1', name: 'Main strum', text: 'D DUDUDU' }],
+    sections: [
+      { name: 'Intro', progression: 'Em7 | G | Dsus4 | A7sus4', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Verse', progression: 'Em7 | G | Dsus4 | A7sus4\nEm7 | G | Dsus4 | A7sus4', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Pre-Chorus', progression: 'Cadd9 | Dsus4 | Em7 | Em7\nCadd9 | Dsus4 | Em7 | Em7\nCadd9 | Dsus4 | A7sus4 | A7sus4', patternId: 'p1', toneId: 't1', repeat: 1 },
+      { name: 'Chorus', progression: 'Cadd9 | Em7 | G | Em7\nCadd9 | Em7 | G | Em7', patternId: 'p1', toneId: 't1', repeat: 2 },
+    ],
+  },  {
+    id: 'starter-jolene',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/2SpEHTbUuebeLkgs9QB7Ue', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=ZrXG4bX10vM', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'acoustic',
+    tones: [{ id: 't1', name: 'Rolling fingerpick', kind: 'acoustic', guitar: 'Dreadnought', strings: 'Light (12s)', pick: 'Fingers', playing: 'Fingerpicked', notes: 'A fast, rolling pattern: thumb on the bass note, fingers on the high strings. Strumming the chords works too.' }],
+    title: 'Jolene',
+    artist: 'Dolly Parton',
+    genre: 'Country',
+    key: 'C#m',
+    capo: 4,
+    bpm: 111,
+    notes: 'Capo 4 and play Am shapes. Verse and chorus use the same Am C G Am / G Em Am loop, so learn it once.',
+    patterns: [{ id: 'p1', name: 'Rolling strum', text: 'DUDUDUDU' }],
+    sections: [
+      { name: 'Intro', progression: 'Am | Am | Am | Am', patternId: 'p1', toneId: 't1', repeat: 1 },
+      { name: 'Chorus', progression: 'Am | C | G | Am\nG | Em | Am | Am', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Verse', progression: 'Am | C | G | Am\nG | Em | Am | Am', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Outro', progression: 'Am | C | G | Am\nG | Em | Am | Am', patternId: 'p1', toneId: 't1', repeat: 2 },
+    ],
+  },  {
+    id: 'starter-zombie',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/49wOjOkS4pBK3PQnPnNYjb', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=wsck5jC6jlQ', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'electric',
+    tones: [
+      { id: 't1', name: 'Clean verse', kind: 'electric', guitar: 'Strat-style (single coils)', pickup: 'Neck', amp: 'Clean', knobs: { gain: 2, bass: 5, mid: 5, treble: 6, presence: 5, reverb: 5, volume: 5 }, pedals: [{ name: 'Chorus', settings: 'slow rate, medium depth' }], notes: 'Let the chords ring with plenty of space.' },
+      { id: 't2', name: 'Heavy chorus', kind: 'electric', guitar: 'Les Paul-style (humbuckers)', pickup: 'Bridge', amp: 'Crunchy amp', knobs: { gain: 8, bass: 6, mid: 5, treble: 6, presence: 6, reverb: 2, volume: 7 }, pedals: [{ name: 'Distortion', settings: 'drive 7, tone 5' }], notes: 'Thick and loud. Hit the downstrokes hard.' },
+    ],
+    title: 'Zombie',
+    artist: 'The Cranberries',
+    genre: 'Alternative Rock',
+    key: 'Em',
+    bpm: 84,
+    notes: 'One four-chord loop for the whole song. The verse is quiet and clean; the chorus kicks on the distortion.',
+    patterns: [
+      { id: 'p1', name: 'Verse', text: 'D D D D ' },
+      { id: 'p2', name: 'Chorus eighths', text: 'DDDDDDDD' },
+    ],
+    sections: [
+      { name: 'Intro', progression: 'Em | Cmaj7 | G | D/F#', patternId: 'p2', toneId: 't2', repeat: 2 },
+      { name: 'Verse', progression: 'Em | Cmaj7 | G | D/F#\nEm | Cmaj7 | G | D/F#', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Chorus', progression: 'Em | Cmaj7 | G | D/F#\nEm | Cmaj7 | G | D/F#', patternId: 'p2', toneId: 't2', repeat: 2 },
+      { name: 'Outro', progression: 'Em | Cmaj7 | G | D/F#', patternId: 'p2', toneId: 't2', repeat: 2 },
+    ],
+  },  {
+    id: 'starter-three-birds',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/4efoEY8iDBzUqitjmNDhpN', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=aHD4jrYnCsc', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'electric',
+    tones: [{ id: 't1', name: 'Clean skank', kind: 'electric', guitar: 'Tele-style', pickup: 'Bridge', amp: 'Clean', knobs: { gain: 1, bass: 3, mid: 5, treble: 7, presence: 6, reverb: 2, volume: 5 }, notes: 'Thin, bright and short. Turn the bass down so the guitar sits above the bass line.' }],
+    title: 'Three Little Birds',
+    artist: 'Bob Marley & The Wailers',
+    genre: 'Reggae',
+    key: 'A',
+    bpm: 74,
+    notes: 'Three chords: A, D and E. The guitar only plays on the offbeats. Chop each chord short by easing off the strings right after you strum.',
+    patterns: [{ id: 'p1', name: 'Offbeat skank', text: ' D D D D' }],
+    sections: [
+      { name: 'Intro', progression: 'A | A | A | A', patternId: 'p1', toneId: 't1', repeat: 1 },
+      { name: 'Chorus', progression: 'A | A | D | A\nA | A | D | A', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Verse', progression: 'A | E | A | D\nA | E | D | A', patternId: 'p1', toneId: 't1', repeat: 1 },
+      { name: 'Outro', progression: 'A | A | D | A', patternId: 'p1', toneId: 't1', repeat: 4 },
+    ],
+  },  {
+    id: 'starter-thrill',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/4NQfrmGs9iQXVQI9IpRhjM', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=XPZVxc4NkUk', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'electric',
+    tones: [{ id: 't1', name: 'Warm blues', kind: 'electric', guitar: 'Semi-hollow', pickup: 'Neck', amp: 'Clean, warm', knobs: { gain: 3, bass: 5, mid: 6, treble: 5, presence: 4, reverb: 4, volume: 6 }, notes: 'Warm and round. Play the lead soft, then dig in on the big bends.' }],
+    title: 'The Thrill Is Gone',
+    artist: 'B.B. King',
+    genre: 'Blues',
+    key: 'Bm',
+    bpm: 92,
+    notes: 'A minor blues: 12 bars that repeat. Strum or comp the chords, or open the Lead guitar track to practice the B minor pentatonic box for the solos.',
+    patterns: [{ id: 'p1', name: 'Slow comp', text: 'D  D D U' }],
+    sections: [
+      { name: 'Intro solo', progression: 'Bm | Bm | Bm | Bm\nEm | Em | Bm | Bm\nG | F#7 | Bm | Bm', patternId: 'p1', toneId: 't1', repeat: 1 },
+      { name: 'Verse', progression: 'Bm | Bm | Bm | Bm\nEm | Em | Bm | Bm\nG | F#7 | Bm | Bm', patternId: 'p1', toneId: 't1', repeat: 3 },
+      { name: 'Solo', progression: 'Bm | Bm | Bm | Bm\nEm | Em | Bm | Bm\nG | F#7 | Bm | Bm', patternId: 'p1', toneId: 't1', repeat: 2 },
+    ],
+    tracks: [{
+      id: 'k1', name: 'Lead guitar', toneId: 't1',
+      notes: 'B.B. King plays single notes between the vocal lines. Start with the scale box below, then make up short phrases over the 12 bars.',
+      parts: [{ id: 'q1', name: 'B minor pentatonic (7th fret)', tab: 'e|-------------------------------7--10--|\nB|-------------------------7--10--------|\nG|-------------------7--9---------------|\nD|-------------7--9---------------------|\nA|-------7--9---------------------------|\nE|-7--10--------------------------------|', notes: 'Up and back down, slowly. Every note in this box fits over the whole song.' }],
+    }],
+  },
+  {
+    id: 'starter-stand-by-me',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/1grQCYtIFH8yzsKNHPRfBK', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=cUSYr94xGJw', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'acoustic',
+    tones: [{ id: 't1', name: 'Easy strum', kind: 'acoustic', guitar: 'Dreadnought', strings: 'Light (12s)', pick: 'Medium (.60)', playing: 'Strummed', notes: 'Relaxed and steady. Lean on beats 2 and 4.' }],
+    title: 'Stand By Me',
+    artist: 'Ben E. King',
+    genre: 'Soul',
+    key: 'A',
+    bpm: 118,
+    notes: 'The famous four-chord loop: A, F#m, D, E. Two bars on A, two on F#m, then one each on D and E before back to A. F#m is a barre chord; the chord card shows the shape.',
+    patterns: [{ id: 'p1', name: 'Main strum', text: 'D DU UDU' }],
+    sections: [
+      { name: 'Intro', progression: 'A | A | F#m | F#m\nD | E | A | A', patternId: 'p1', toneId: 't1', repeat: 1 },
+      { name: 'Verse', progression: 'A | A | F#m | F#m\nD | E | A | A', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Chorus', progression: 'A | A | F#m | F#m\nD | E | A | A', patternId: 'p1', toneId: 't1', repeat: 2 },
+    ],
+  },
+  {
+    id: 'starter-hallelujah',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/7yzbimr8WVyAtBX3Eg6UL9', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=7aALWaSjVUs', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'acoustic',
+    tones: [{ id: 't1', name: 'Soft fingerpick', kind: 'acoustic', guitar: 'Concert / OM', strings: 'Light (12s)', pick: 'Fingers', playing: 'Fingerpicked', notes: 'Quiet and gentle. Thumb on the bass note, fingers roll up the high strings.' }],
+    title: 'Hallelujah',
+    artist: 'Leonard Cohen',
+    genre: 'Folk',
+    key: 'C',
+    timeSig: '6/8',
+    bpm: 60,
+    notes: 'In 6/8: count 1 2 3 4 5 6, two big beats per bar. The tempo is the big beat. The linked lesson plays it in G (capo or no capo), the original is in C.',
+    patterns: [{ id: 'p1', name: '6/8 strum', text: 'D DUDU' }],
+    sections: [
+      { name: 'Verse', progression: 'C | Am | C | Am\nF | G | C | G\nC | F | G | Am\nF | G | E7 | Am', patternId: 'p1', toneId: 't1', repeat: 1 },
+      { name: 'Chorus', progression: 'F | Am | F | C G | C', patternId: 'p1', toneId: 't1', repeat: 1 },
+    ],
+  },
+  {
+    id: 'starter-im-yours',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/1EzrEOXmMH3G43AXT1y7pA', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=ZrIq3E4TTsc', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'acoustic',
+    tones: [{ id: 't1', name: 'Island strum', kind: 'acoustic', guitar: 'Concert / OM', strings: 'Light (12s)', pick: 'Medium (.60)', playing: 'Strummed', notes: 'Bouncy, with a muted chuck on beats 2 and 4.' }],
+    title: "I'm Yours",
+    artist: 'Jason Mraz',
+    genre: 'Pop',
+    key: 'B',
+    capo: 4,
+    bpm: 151,
+    notes: 'Capo 4 and play G shapes. G, D, Em, C for the whole song. X in the strum is the muted chuck: lay your strumming hand on the strings as you hit them.',
+    patterns: [{ id: 'p1', name: 'Reggae-pop chuck', text: 'D XU UXU' }],
+    sections: [
+      { name: 'Intro', progression: 'G | D | Em | C', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Verse', progression: 'G | D | Em | C\nG | D | Em | C', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Chorus', progression: 'G | D | Em | C\nG | D | Em | C', patternId: 'p1', toneId: 't1', repeat: 2 },
+    ],
+  },
+  {
+    id: 'starter-blitzkrieg',
+    links: [
+      { id: 'l1', url: 'https://open.spotify.com/track/4KcH1ZRV2W1q7Flq0QqC76', label: 'Spotify' },
+      { id: 'l2', url: 'https://www.youtube.com/watch?v=1WrAY4yx1N4', label: 'Guitar lesson (YouTube)' },
+    ],
+    instrument: 'electric',
+    tones: [{ id: 't1', name: 'Punk buzzsaw', kind: 'electric', guitar: 'Les Paul-style (humbuckers)', pickup: 'Bridge', amp: 'Cranked amp', knobs: { gain: 7, bass: 6, mid: 6, treble: 6, presence: 6, reverb: 0, volume: 8 }, notes: 'Loud, no reverb. Every strum is a downstroke.' }],
+    title: 'Blitzkrieg Bop',
+    artist: 'Ramones',
+    genre: 'Punk',
+    key: 'A',
+    bpm: 177,
+    notes: 'Power chords and nonstop downstrokes. Keep your wrist loose so you can hold the speed for the whole song.',
+    chords: {
+      A5: { frets: [5, 7, 7, -1, -1, -1], baseFret: 5 },
+      D5: { frets: [-1, 5, 7, 7, -1, -1], baseFret: 5 },
+      E5: { frets: [-1, 7, 9, 9, -1, -1], baseFret: 7 },
+    },
+    patterns: [{ id: 'p1', name: 'All downstrokes', text: 'DDDDDDDD' }],
+    sections: [
+      { name: 'Intro', progression: 'A5 | A5 | A5 | A5', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Verse', progression: 'A5 D5 | E5 | A5 D5 | E5', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Chorus', progression: 'A5 D5 | E5 | A5 D5 | E5', patternId: 'p1', toneId: 't1', repeat: 2 },
+      { name: 'Bridge', progression: 'D5 | D5 | A5 | A5\nD5 | D5 | E5 | E5', patternId: 'p1', toneId: 't1', repeat: 1 },
+    ],
+  },
+];
+
+// Starter songs from older versions, removed from libraries that still have them.
+const RETIRED_STARTERS = ['starter-knockin', 'starter-bad-moon', 'starter-brown-eyed', 'starter-free-fallin', 'starter-horse'];
+
+// Lesson videos that stopped playing inside other sites, and their replacements.
+// Saved copies of the library songs swap them on load.
+const REPLACED_LINKS = {
+  'https://www.youtube.com/watch?v=o8wM8inaqmo': 'https://www.youtube.com/watch?v=HpSxiBIT74Y',
+  'https://www.youtube.com/watch?v=lldW9_j7BSI': 'https://www.youtube.com/watch?v=ZrXG4bX10vM',
+  'https://www.youtube.com/watch?v=qXateSrSUq0': 'https://www.youtube.com/watch?v=aHD4jrYnCsc',
+  'https://www.youtube.com/watch?v=K5w8DqF0vT0': 'https://www.youtube.com/watch?v=XPZVxc4NkUk',
+  'https://www.youtube.com/watch?v=TXLElO_YYiY': 'https://www.youtube.com/watch?v=cUSYr94xGJw',
+};

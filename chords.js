@@ -116,11 +116,12 @@ const SHAPES = {
 const E_SHAPES = {
   '': [0, 2, 2, 1, 0, 0], m: [0, 2, 2, 0, 0, 0], 7: [0, 2, 0, 1, 0, 0],
   m7: [0, 2, 0, 0, 0, 0], maj7: [0, 2, 1, 1, 0, 0], sus4: [0, 2, 2, 2, 0, 0],
+  5: [0, 2, 2, null, null, null], m7b5: [0, null, 0, 0, -1, null],
 };
 const A_SHAPES = {
   '': [null, 0, 2, 2, 2, 0], m: [null, 0, 2, 2, 1, 0], 7: [null, 0, 2, 0, 2, 0],
   m7: [null, 0, 2, 0, 1, 0], maj7: [null, 0, 2, 1, 2, 0], sus4: [null, 0, 2, 2, 3, 0],
-  sus2: [null, 0, 2, 2, 0, 0],
+  sus2: [null, 0, 2, 2, 0, 0], 5: [null, 0, 2, 2, null, null], m7b5: [null, 0, 1, 0, 1, null],
 };
 const SUFFIX_ALIAS = { min: 'm', M7: 'maj7', sus: 'sus4', min7: 'm7' };
 
@@ -131,8 +132,10 @@ function generateShape(name) {
   const options = [];
   const rE = (c.root - 4 + 12) % 12 || 12;
   const rA = (c.root - 9 + 12) % 12 || 12;
-  if (E_SHAPES[q]) options.push({ r: rE, t: E_SHAPES[q] });
-  if (A_SHAPES[q]) options.push({ r: rA, t: A_SHAPES[q] });
+  // Power chords on E and A use the open strings.
+  const open = (r) => (q === '5' && r === 12 ? 0 : r);
+  if (E_SHAPES[q]) options.push({ r: open(rE), t: E_SHAPES[q] });
+  if (A_SHAPES[q]) options.push({ r: open(rA), t: A_SHAPES[q] });
   if (!options.length) return null;
   options.sort((a, b) => a.r - b.r);
   const { r, t } = options[0];

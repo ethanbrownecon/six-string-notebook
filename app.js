@@ -4181,37 +4181,58 @@
     Other: { color: '#777777', knobs: ['Level'] },
   };
 
-  // Well-known pedals, by name, with the knobs printed on them. Drawn in the color of their type.
+  // Well-known pedals, by name, with the knobs printed on them. Each is drawn in the color
+  // it is known by, in a simple shape ('compact' = the big-plate stompbox, 'round' = a round
+  // fuzz), with no maker logos.
   const PEDAL_MODELS = [
-    ['TU-3 Tuner', 'Boss', 'Tuner', []],
-    ['PolyTune', 'TC Electronic', 'Tuner', []],
-    ['Cry Baby Wah', 'Dunlop', 'Wah', []],
-    ['Dyna Comp', 'MXR', 'Compressor', ['Output', 'Sensitivity']],
-    ['CS-3 Compression Sustainer', 'Boss', 'Compressor', ['Level', 'Tone', 'Attack', 'Sustain']],
-    ['EP Booster', 'Xotic', 'Boost', ['Volume']],
-    ['TS9 Tube Screamer', 'Ibanez', 'Overdrive', ['Drive', 'Tone', 'Level']],
-    ['SD-1 Super Overdrive', 'Boss', 'Overdrive', ['Level', 'Tone', 'Drive']],
-    ['BD-2 Blues Driver', 'Boss', 'Overdrive', ['Level', 'Tone', 'Gain']],
-    ['OCD', 'Fulltone', 'Overdrive', ['Volume', 'Tone', 'Drive']],
-    ['DS-1 Distortion', 'Boss', 'Distortion', ['Tone', 'Level', 'Dist']],
-    ['RAT 2', 'ProCo', 'Distortion', ['Distortion', 'Filter', 'Volume']],
-    ['Big Muff Pi', 'Electro-Harmonix', 'Fuzz', ['Volume', 'Tone', 'Sustain']],
-    ['Fuzz Face', 'Dunlop', 'Fuzz', ['Volume', 'Fuzz']],
-    ['Micro POG', 'Electro-Harmonix', 'Octave', ['Sub Octave', 'Dry', 'Octave Up']],
-    ['GE-7 Equalizer', 'Boss', 'EQ', ['100', '200', '400', '800', '1.6k', '3.2k', '6.4k', 'Level']],
-    ['CE-2W Chorus', 'Boss', 'Chorus', ['Rate', 'Depth']],
-    ['Small Clone', 'Electro-Harmonix', 'Chorus', ['Rate']],
-    ['Phase 90', 'MXR', 'Phaser', ['Speed']],
-    ['Flanger', 'MXR', 'Flanger', ['Manual', 'Width', 'Speed', 'Regen']],
-    ['Uni-Vibe', 'Dunlop', 'Vibe', ['Speed', 'Intensity']],
-    ['TR-2 Tremolo', 'Boss', 'Tremolo', ['Rate', 'Wave', 'Depth']],
-    ['Carbon Copy', 'MXR', 'Delay', ['Regen', 'Mix', 'Delay']],
-    ['DD-8 Digital Delay', 'Boss', 'Delay', ['E. Level', 'F. Back', 'D. Time', 'Mode']],
-    ['Holy Grail', 'Electro-Harmonix', 'Reverb', ['Reverb']],
-    ['RV-6 Reverb', 'Boss', 'Reverb', ['E. Level', 'Tone', 'Time', 'Mode']],
-    ['Ditto Looper', 'TC Electronic', 'Looper', ['Loop Level']],
-    ['Volume Pedal', 'Ernie Ball', 'Volume', []],
-  ].map(([name, brand, type, knobs]) => ({ id: 'm:' + (brand + ' ' + name).toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, brand, type, knobs }));
+    // Boss
+    ['TU-3 Chromatic Tuner', 'Boss', 'Tuner', [], '#2b2b2b', 'compact'],
+    ['CS-3 Compression Sustainer', 'Boss', 'Compressor', ['Level', 'Tone', 'Attack', 'Sustain'], '#2f5fb3', 'compact'],
+    ['SD-1 Super OverDrive', 'Boss', 'Overdrive', ['Level', 'Tone', 'Drive'], '#f2c81e', 'compact'],
+    ['BD-2 Blues Driver', 'Boss', 'Overdrive', ['Level', 'Tone', 'Gain'], '#2a6fc0', 'compact'],
+    ['OD-3 OverDrive', 'Boss', 'Overdrive', ['Level', 'Tone', 'Drive'], '#f5d33a', 'compact'],
+    ['DS-1 Distortion', 'Boss', 'Distortion', ['Tone', 'Level', 'Dist'], '#f07f1f', 'compact'],
+    ['DS-2 Turbo Distortion', 'Boss', 'Distortion', ['Level', 'Tone', 'Dist', 'Mode'], '#f26a1b', 'compact'],
+    ['MT-2 Metal Zone', 'Boss', 'Distortion', ['Level', 'Low', 'High', 'Middle', 'Mid Freq', 'Dist'], '#3a3a3c', 'compact'],
+    ['GE-7 Equalizer', 'Boss', 'EQ', ['100', '200', '400', '800', '1.6k', '3.2k', '6.4k', 'Level'], '#e9e9e4', 'compact'],
+    ['CE-2W Chorus', 'Boss', 'Chorus', ['Rate', 'Depth'], '#6fb7e5', 'compact'],
+    ['CH-1 Super Chorus', 'Boss', 'Chorus', ['E. Level', 'EQ', 'Rate', 'Depth'], '#4fbde8', 'compact'],
+    ['PH-3 Phase Shifter', 'Boss', 'Phaser', ['Rate', 'Depth', 'Res', 'Mode'], '#6ab04c', 'compact'],
+    ['TR-2 Tremolo', 'Boss', 'Tremolo', ['Rate', 'Wave', 'Depth'], '#2a8f4f', 'compact'],
+    ['DD-3 Digital Delay', 'Boss', 'Delay', ['E. Level', 'F. Back', 'D. Time', 'Mode'], '#f2f2ee', 'compact'],
+    ['DD-8 Digital Delay', 'Boss', 'Delay', ['E. Level', 'F. Back', 'D. Time', 'Mode'], '#f4f4f0', 'compact'],
+    ['RV-6 Reverb', 'Boss', 'Reverb', ['E. Level', 'Tone', 'Time', 'Mode'], '#253a7a', 'compact'],
+    ['RC-1 Loop Station', 'Boss', 'Looper', ['Loop Level'], '#ececec', 'compact'],
+    // Electro-Harmonix
+    ['Big Muff Pi', 'Electro-Harmonix', 'Fuzz', ['Volume', 'Tone', 'Sustain'], '#c9cacc', ''],
+    ['Small Clone', 'Electro-Harmonix', 'Chorus', ['Rate'], '#9fb8d6', ''],
+    ['Holy Grail', 'Electro-Harmonix', 'Reverb', ['Reverb'], '#cfd0d2', ''],
+    ['Deluxe Memory Man', 'Electro-Harmonix', 'Delay', ['Level', 'Blend', 'Feedback', 'Delay', 'Depth'], '#a7a9ac', ''],
+    ['Micro POG', 'Electro-Harmonix', 'Octave', ['Sub Octave', 'Dry', 'Octave Up'], '#bfc1c4', ''],
+    // MXR / Dunlop
+    ['Phase 90', 'MXR', 'Phaser', ['Speed'], '#f28c28', ''],
+    ['Dyna Comp', 'MXR', 'Compressor', ['Output', 'Sensitivity'], '#c8102e', ''],
+    ['Distortion+', 'MXR', 'Distortion', ['Output', 'Distortion'], '#f5d000', ''],
+    ['Micro Amp', 'MXR', 'Boost', ['Gain'], '#bdbdbd', ''],
+    ['Carbon Copy', 'MXR', 'Delay', ['Regen', 'Mix', 'Delay'], '#2e7d32', ''],
+    ['Flanger', 'MXR', 'Flanger', ['Manual', 'Width', 'Speed', 'Regen'], '#6b6b8a', ''],
+    ['Cry Baby Wah', 'Dunlop', 'Wah', [], '#1f1f1f', ''],
+    ['Fuzz Face', 'Dunlop', 'Fuzz', ['Volume', 'Fuzz'], '#cf2a27', 'round'],
+    ['Uni-Vibe', 'Dunlop', 'Vibe', ['Speed', 'Intensity'], '#3f3f42', ''],
+    // Others
+    ['TS9 Tube Screamer', 'Ibanez', 'Overdrive', ['Drive', 'Tone', 'Level'], '#3d9a4b', ''],
+    ['TS808 Tube Screamer', 'Ibanez', 'Overdrive', ['Overdrive', 'Tone', 'Level'], '#4c9a3f', ''],
+    ['RAT 2', 'ProCo', 'Distortion', ['Distortion', 'Filter', 'Volume'], '#1f1f1f', ''],
+    ['Centaur', 'Klon', 'Overdrive', ['Gain', 'Treble', 'Output'], '#c9a227', ''],
+    ['OCD', 'Fulltone', 'Overdrive', ['Volume', 'Tone', 'Drive'], '#ece6d6', ''],
+    ['Morning Glory', 'JHS', 'Overdrive', ['Volume', 'Drive', 'Tone'], '#7fb7d9', ''],
+    ['EP Booster', 'Xotic', 'Boost', ['Volume'], '#e8dcc0', ''],
+    ['PolyTune', 'TC Electronic', 'Tuner', [], '#ededed', ''],
+    ['Hall of Fame Reverb', 'TC Electronic', 'Reverb', ['Decay', 'Tone', 'Level', 'Type'], '#9fa3a8', ''],
+    ['Flashback Delay', 'TC Electronic', 'Delay', ['Delay', 'Feedback', 'Level', 'Type'], '#b7b7b7', ''],
+    ['Ditto Looper', 'TC Electronic', 'Looper', ['Loop Level'], '#c7c7c7', ''],
+    ['Volume Pedal', 'Ernie Ball', 'Volume', [], '#2a2a2a', ''],
+  ].map(([name, brand, type, knobs, color, shape]) => ({ id: 'm:' + (brand + ' ' + name).toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, brand, type, knobs, color, shape }));
 
   const HEX = /^#[0-9a-f]{6}$/i;
   const guessPedalType = (name) => Object.keys(PEDAL_TYPES).find((k) => new RegExp('\\b' + k, 'i').test(name || '')) || 'Other';
@@ -4229,6 +4250,7 @@
       brand: str(p.brand),
       type,
       color: HEX.test(p.color) ? p.color : PEDAL_TYPES[type].color,
+      shape: ['compact', 'round'].includes(p.shape) ? p.shape : '',
       knobs,
       settings: str(p.settings), // free notes, like "just before breakup"
       on: p.on !== false,
@@ -4238,7 +4260,7 @@
   /** A pedal design saved in My pedals: knob labels only, no settings. */
   function normalizePedalDesign(p) {
     const n = normalizePedal(p);
-    return { id: n.id, name: n.name, brand: n.brand, type: n.type, color: n.color, knobs: n.knobs.map((k) => k.label) };
+    return { id: n.id, name: n.name, brand: n.brand, type: n.type, color: n.color, shape: n.shape, knobs: n.knobs.map((k) => k.label) };
   }
 
   /** Dark text on light pedals, light text on dark ones. */
@@ -4262,7 +4284,7 @@
     const ink = inkFor(p.color);
     const treadle = PEDAL_TYPES[p.type] && PEDAL_TYPES[p.type].treadle;
     const el = h('div', {
-      class: 'pedal' + (opts.small ? ' small' : '') + (treadle ? ' treadle' : '') + (p.on === false ? ' off' : ''),
+      class: 'pedal' + (opts.small ? ' small' : '') + (treadle ? ' treadle' : '') + (p.shape ? ' ' + p.shape : '') + (p.on === false ? ' off' : ''),
       style: `--pc:${p.color};--pt:${ink}`,
       title: [p.brand, p.name].filter(Boolean).join(' ') + (p.settings ? ` — ${p.settings}` : ''),
     },
@@ -4370,8 +4392,10 @@
         h('div', { class: 'shop-row' },
           mine.map((p) => item(p, 'Your design')),
           h('button', { class: 'shop-item design-new', type: 'button', onclick: () => designPedal(null, (d) => { closeModal(); onPick(d); }) }, h('span', { class: 'plus' }, '+'), h('span', null, 'Design a pedal'))));
+      for (const brand of [...new Set(models.map((p) => p.brand))]) {
+        groups.push(h('h3', { class: 'shop-head' }, brand), h('div', { class: 'shop-row' }, models.filter((p) => p.brand === brand).map((p) => item(p, p.type))));
+      }
       if (types.length) groups.push(h('h3', { class: 'shop-head' }, 'Any pedal by type'), h('div', { class: 'shop-row' }, types.map((p) => item(p, p.knobs.length ? p.knobs.join(' · ') : 'no knobs'))));
-      if (models.length) groups.push(h('h3', { class: 'shop-head' }, 'Well-known pedals'), h('div', { class: 'shop-row' }, models.map((p) => item(p, p.type))));
       if (!types.length && !models.length && !mine.length) groups.push(h('p', { class: 'muted' }, 'Nothing matches. Design your own with "+ Design a pedal".'));
       grid.replaceChildren(...groups);
     };
@@ -4383,7 +4407,7 @@
     const search = h('input', { class: 'modal-input', placeholder: 'Search pedals, brands or types', autocomplete: 'off', oninput: (e) => { query = e.target.value; drawGrid(); } });
     openModal('Pedal shop',
       h('div', { class: 'modal-body shop' }, search, chips, grid,
-        h('p', { class: 'hint shop-note' }, 'Pedals are drawn in the colors of their type, not photos. Click a pedal to change its color once it is on your board.')),
+        h('p', { class: 'hint shop-note' }, 'Drawings, not photos. Click a pedal on your board to set its knobs or change its color.')),
       [h('span', { class: 'spacer' }), h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Close')]);
     $('#modal-root .modal').classList.add('wide');
     setTimeout(() => search.focus(), 0);
@@ -5169,7 +5193,7 @@
                 renderAll();
                 toast(`Added back ${missingPresets.length} library song${missingPresets.length > 1 ? 's' : ''}.`);
               } }, `Add back ${missingPresets.length} deleted preset song${missingPresets.length > 1 ? 's' : ''}`)
-            : h('span', { class: 'set-value' }, 'All 10 preset songs are here')),
+            : h('span', { class: 'set-value' }, `All ${STARTER_SONGS.length} preset songs are here`)),
         row('Start over',
           h('button', { class: 'btn danger', type: 'button', onclick: () => askConfirm({
             title: 'Delete everything?',
@@ -5199,7 +5223,7 @@
   // ---------- tour ----------
   const TOUR = [
     { title: `Welcome to ${APP_NAME}`, text: 'A notebook for guitar songs. Learn songs by other artists, write your own, and practice in between. Everything saves on its own.' },
-    { title: 'Song library & My songs', text: 'The Song library starts with 10 songs to play. "+ Add song" puts a new song in the library, or in My songs if you wrote it.' },
+    { title: 'Song library & My songs', text: 'The Song library starts with 15 songs to play. "+ Add song" puts a new song in the library, or in My songs if you wrote it.' },
     { title: 'Sheet and Edit', text: 'Songs open as a sheet to play from. Edit to change chords, strums and lyrics. Click any chord to hear it, or draw your own shape.' },
     { title: 'Write and play sections', text: 'Type chords with | between bars, or put them in the lyrics like [G]this. ▶ Play hears a section at the song tempo. Transpose sits on the sheet.' },
     { title: 'Lead parts and sheet music', text: 'The Guitar part menu on a song holds extra parts: lead, solo, riffs. Type tab and press ▶ Play, or add sheet music and import a Guitar Pro file.' },

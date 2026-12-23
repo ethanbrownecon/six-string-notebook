@@ -1113,3 +1113,20 @@ button.pedal-switch:active { transform: translateY(1px); box-shadow: 0 1px 0 rgb
 .songs-table .col-updated { color: var(--ink-soft); font-size: 14px; }
 .back-btn { white-space: nowrap; }
 @media (max-width: 900px) { .songs-table .col-tuning, .songs-table .col-parts, .songs-table .col-updated { display: none; } }
+
+/* pedal shapes: compact (big pedal plate across the bottom) and round */
+.pedal.compact { padding-bottom: 8px; border-radius: 8px 8px 6px 6px; }
+.pedal.compact .pedal-switch {
+  width: 100%; height: 50px; border-radius: 5px; margin-top: 6px;
+  background: repeating-linear-gradient(0deg, #161616 0 3px, #2a2a2a 3px 6px);
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--pc) 70%, #000), 0 2px 0 rgba(0, 0, 0, .5);
+}
+.pedal.compact .led { top: -9px; left: 10px; margin-left: 0; }
+.pedal.compact .pedal-name { background: #161616; color: #f2f2f2; border-radius: 3px; padding: 2px 6px; font-size: 12px; }
+.pedal.compact .pedal-brand { order: -1; }
+.pedal.small.compact .pedal-switch { height: 40px; }
+.pedal.round { width: 132px; min-height: 132px; height: 132px; border-radius: 50%; padding: 18px 12px 10px; justify-content: flex-start; }
+.pedal.round .pedal-name { margin-top: 0; font-size: 13px; }
+.pedal.round .pedal-brand { display: none; }
+.pedal.round .pedal-switch { margin-top: 2px; }
+.pedal.small.round { width: 112px; height: 112px; min-height: 112px; padding-top: 12px; }

@@ -18,7 +18,7 @@ There's no account and nothing to sign up for. Your songs are saved on your own 
 ## What you can do
 
 **Songs**
-- **Song library and My songs.** The library comes with 10 songs, one from each of 10 genres, so you can start playing right away. Add any song by any artist to the library, and keep your own songwriting in **My songs**.
+- **Song library and My songs.** The library comes with 15 songs, one from each of 15 genres, so you can start playing right away. Add any song by any artist to the library, and keep your own songwriting in **My songs**.
 - **Chords you can hear.** Chord diagrams with fret numbers. Click any chord to hear it. Draw your own shape and the app suggests a name for it.
 - **Strumming the way you'd write it.** Type `D DU UDU`, see it as arrows, and play it back with a click track.
 - **Sections and lyrics.** Write chords with `|` between bars, or put them in the lyrics like `[G]Here comes the [C]sun`. The sheet shows the chords above the words.
@@ -130,7 +130,7 @@ Each browser keeps its own copy, so songs you add in Chrome won't show up in Saf
 
 ## About the Song library
 
-The 10 preset songs are a starting point, not transcriptions. Their chord charts are simplified so you can play along, and they don't include lyrics or note-for-note tabs. Each song links to the official recording on Spotify and to a free lesson on YouTube by its creator. You can edit or delete any of them, and **Settings** can add back any you delete.
+The 15 preset songs are a starting point, not transcriptions. Their chord charts are simplified so you can play along, and they don't include lyrics or note-for-note tabs. Most link to the recording on Spotify and to a free YouTube lesson by its creator, and every song has one-click searches for more. You can edit or delete any of them, and **Settings** can add back any you delete.
 
 | Genre | Song |
 | --- | --- |
@@ -144,6 +144,11 @@ The 10 preset songs are a starting point, not transcriptions. Their chord charts
 | Folk | Hallelujah, Leonard Cohen |
 | Pop | I'm Yours, Jason Mraz |
 | Punk | Blitzkrieg Bop, Ramones |
+| Grunge | Smells Like Teen Spirit, Nirvana |
+| Funk | Get Lucky, Daft Punk |
+| Bluegrass | Wagon Wheel, Old Crow Medicine Show |
+| Latin | La Bamba, Ritchie Valens |
+| Jazz | Autumn Leaves, jazz standard |
 
 ## How it's built
 
@@ -154,7 +159,7 @@ Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is ma
 | `index.html` | The page shell and sidebar |
 | `app.js` | The app: songs, views, audio, practice tools, settings |
 | `chords.js` | Chord shapes, chord naming and transposing |
-| `starter-songs.js` | The 10 Song library presets |
+| `starter-songs.js` | The 15 Song library presets |
 | `styles.css` | The notebook look |
 | `sw.js`, `manifest.webmanifest` | Offline support and app install |
 | `vendor/alphatab/` | alphaTab, its music font and its soundfont, for sheet music |

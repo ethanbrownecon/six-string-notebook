@@ -1130,3 +1130,15 @@ button.pedal-switch:active { transform: translateY(1px); box-shadow: 0 1px 0 rgb
 .pedal.round .pedal-brand { display: none; }
 .pedal.round .pedal-switch { margin-top: 2px; }
 .pedal.small.round { width: 112px; height: 112px; min-height: 112px; padding-top: 12px; }
+
+/* ---------- video practice bar: speed and A-B loop ---------- */
+.yt-practice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 14px; }
+.yt-speed { font: inherit; font-family: var(--type); font-size: 13px; border: 1.5px solid var(--rule); border-radius: 8px; background: transparent; color: var(--ink); padding: 2px 4px; }
+.yt-ab { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ab-btn { font-family: var(--type); font-weight: 700; min-width: 34px; }
+.ab-btn.set { border-color: var(--ink); }
+.ab-time { font-weight: 400; margin-left: 4px; font-size: 13px; }
+.loop-btn:disabled { opacity: .4; cursor: default; }
+.loop-btn.active, .loop-chip.active { background: var(--pink); border-color: var(--pink); color: #fff; }
+.loop-chip { padding: 0 7px; }
+@media print { .yt-practice, .loop-chip { display: none; } }

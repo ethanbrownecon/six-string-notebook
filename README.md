@@ -27,14 +27,15 @@ There's no account and nothing to sign up for. Your songs are saved on your own 
 - **Guitar parts.** Each song can have more than one part (rhythm, lead, solo, riffs). Switch between them from the **Guitar part** menu.
 - **Tab you can hear.** Type tab the usual way, six lines with fret numbers, and press **▶ Play**. It plays in the song's tuning and capo, at the speed you pick.
 - **Sheet music.** Add a sheet music part to see standard notation and tab together, with a player that follows along, slows down to 25%, loops, and counts you in. Import a Guitar Pro (`.gp`, `.gp3`–`.gp5`, `.gpx`) or MusicXML file, write the music yourself, or turn any tab part into sheet music with one click.
-- **Section times.** Give each section the time it starts in the song's YouTube video. On the sheet, ▶ 1:23 jumps the video there, and the section being played is marked as the video runs.
+- **Section times.** Give each section the time it starts in the song's YouTube video. On the sheet, ▶ 1:23 jumps the video there, and the section being played is marked as the video runs. ⟲ loops one section over and over.
 - **Pedalboard.** Build each tone as a board of drawn pedals, from guitar to amp. Every song in the Song library comes with a board to start from. Pick from the pedal shop (every common type plus well-known models with their real knob names), set the knobs, switch pedals on and off, and drag them into order. Design your own layout for any pedal that isn't there.
 - **Everything else a song needs.** Tempo player with tap tempo, time signature, tuning, capo and key, and an acoustic or electric tone setup.
 - **Listen & Learn.** Spotify and YouTube players right on the song page, plus one-click searches for lessons and chord charts.
 
 **Practice**
 - **Scales.** Ten scales on the full fretboard or one box at a time, with playback at the speed you pick.
-- **Warm-ups.** Finger exercises with tab and a play-along, plus a chord-change drill that shows the *next* chord so you're always ready for it. Write your own warm-ups as tab, or copy a built-in one and change it. A warm-up can move up a fret each time it loops.
+- **Slow down and loop.** Under each YouTube video, play it at 0.25×, 0.5× or 0.75× speed, and set A and B points to loop a hard part. The speed and loop points are saved with the link.
+- **Warm-ups.** Finger exercises with tab and a play-along, including power chord shifts, plus a chord-change drill that shows the *next* chord so you're always ready for it. Write your own warm-ups as tab, or copy a built-in one and change it. A warm-up can move up a fret each time it loops.
 - **Theory.** Find every place a note lives on the neck, see the tones that make up any chord, explore the circle of fifths, and hear each interval next to a song that starts with it.
 - **Tunings and a tuner.** Fourteen tunings you can hear string by string, the songs that use each one, and a built-in tuner that uses your microphone.
 
@@ -77,7 +78,7 @@ Open the **Guitar part** menu above the chords and choose **+ Add a part**. A **
 
 ![Scales](docs/screenshots/scales.png)
 
-**Warm-ups** has finger exercises and the chord-change drill. Pick 2–4 chords or a whole chord bank, set the tempo, and press Start. Under **My warm-ups**, press **+ New warm-up** to write your own as tab, or press **Make it mine** on any built-in exercise to start from a copy.
+**Warm-ups** has finger exercises and the chord-change drill. Pick 2–4 chords or a whole chord bank (beginner, 7ths and sus, barre chords or power chords), set the tempo, and press Start. Under **My warm-ups**, press **+ New warm-up** to write your own as tab, or press **Make it mine** on any built-in exercise to start from a copy.
 
 ![Warm-ups](docs/screenshots/warmups.png)
 

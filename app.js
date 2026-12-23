@@ -87,7 +87,14 @@
     };
     for (const t of r.tones || []) s.tones.push(normalizeTone(t, s.instrument === 'electric' ? 'electric' : 'acoustic'));
     for (const l of r.links || []) {
-      if (l && typeof l.url === 'string') s.links.push({ id: l.id || uid(), url: l.url, label: str(l.label) });
+      if (l && typeof l.url === 'string') {
+        const link = { id: l.id || uid(), url: l.url, label: str(l.label) };
+        // Practice settings for a YouTube video: loop points in seconds and playback speed.
+        if (Number.isFinite(l.a) && l.a >= 0) link.a = l.a;
+        if (Number.isFinite(l.b) && l.b > 0) link.b = l.b;
+        if (YT_RATES.includes(l.rate) && l.rate !== 1) link.rate = l.rate;
+        s.links.push(link);
+      }
     }
     if (r.chords && typeof r.chords === 'object') {
       for (const [name, v] of Object.entries(r.chords)) {
@@ -2007,9 +2014,137 @@
     const st = ytState.get(iframe) || { t: 0, playing: false };
     if (typeof data.info.currentTime === 'number') st.t = data.info.currentTime;
     if (typeof data.info.playerState === 'number') st.playing = data.info.playerState === 1;
+    if (typeof data.info.playbackRate === 'number') st.rate = data.info.playbackRate;
     ytState.set(iframe, st);
+    practiceTick(iframe, st, data.info.playerState);
     markPlayingSection(iframe, st);
   });
+
+  /* ---------- practice tools for a YouTube video: slow down and A-B loop ---------- */
+  const YT_RATES = [0.25, 0.5, 0.75, 1];
+  const ytLooping = new Set(); // ids of links whose loop is on (not saved: a fresh visit starts unlooped)
+  const frameFor = (link) => document.querySelector(`iframe[data-link-id="${link.id}"]`);
+  const linkById = (id) => { const song = current(); return song ? song.links.find((l) => l.id === id) : null; };
+  const loopReady = (link) => link.a != null && link.b != null && link.b > link.a;
+
+  /** Runs on every update from a video: keeps the speed and turns the loop around at B. */
+  function practiceTick(iframe, st, state) {
+    const link = linkById(iframe.dataset.linkId);
+    if (!link) return;
+    const want = link.rate || 1;
+    if (st.playing && !st.rateSet) {
+      // YouTube resets the speed when a video loads, so set it once playback starts.
+      st.rateSet = true;
+      if (want !== 1) { ytCommand(iframe, 'setPlaybackRate', [want]); st.rate = want; st.rateAt = Date.now(); }
+    } else if (st.rateSet && st.rate != null && st.rate !== want && YT_RATES.includes(st.rate) && Date.now() - (st.rateAt || 0) > 1500) {
+      // The speed was changed in YouTube's own menu: follow it.
+      if (st.rate === 1) delete link.rate; else link.rate = st.rate;
+      save();
+      refreshPractice(link);
+    }
+    if (!ytLooping.has(link.id) || !loopReady(link)) return;
+    const ended = state === 0;
+    if ((st.playing && st.t >= link.b) || ended) {
+      ytCommand(iframe, 'seekTo', [link.a, true]);
+      if (ended) ytCommand(iframe, 'playVideo');
+      st.t = link.a;
+    }
+  }
+
+  function startLoop(link) {
+    const f = frameFor(link);
+    if (!f || !loopReady(link)) return;
+    stopPattern();
+    stopTuningPlay();
+    ytLooping.add(link.id);
+    ytCommand(f, 'seekTo', [link.a, true]);
+    ytCommand(f, 'playVideo');
+    refreshPractice(link);
+  }
+
+  function stopLoop(link) {
+    ytLooping.delete(link.id);
+    refreshPractice(link);
+  }
+
+  /** Redraws a video's practice bar and the section loop buttons after a change. */
+  function refreshPractice(link) {
+    const bar = document.querySelector(`.yt-practice[data-link-id="${link.id}"]`);
+    if (bar) drawPractice(bar, link);
+    const on = ytLooping.has(link.id);
+    for (const b of document.querySelectorAll('.loop-chip')) {
+      b.classList.toggle('active', on && +b.dataset.a === link.a && +b.dataset.b === link.b);
+    }
+  }
+
+  function drawPractice(bar, link) {
+    const f = () => frameFor(link);
+    const mark = (key) => {
+      const iframe = f();
+      const st = iframe && ytState.get(iframe);
+      if (!st) { toast(`Play the video first, then press ${key.toUpperCase()} where the loop should ${key === 'a' ? 'start' : 'end'}.`); return; }
+      link[key] = Math.round(st.t * 10) / 10;
+      if (link.a != null && link.b != null && link.b < link.a) [link.a, link.b] = [link.b, link.a];
+      if (link.a === link.b) delete link[key === 'a' ? 'b' : 'a'];
+      if (!loopReady(link)) ytLooping.delete(link.id);
+      save();
+      refreshPractice(link);
+    };
+    const looping = ytLooping.has(link.id);
+    bar.innerHTML = '';
+    appendAll(bar,
+      h('select', {
+        class: 'yt-speed', title: 'Video speed', 'aria-label': 'Video speed', value: String(link.rate || 1),
+        onchange: (e) => {
+          const r = +e.target.value;
+          if (r === 1) delete link.rate; else link.rate = r;
+          save();
+          const iframe = f();
+          if (iframe) {
+            ytCommand(iframe, 'setPlaybackRate', [r]);
+            const st = ytState.get(iframe);
+            if (st) { st.rate = r; st.rateSet = true; st.rateAt = Date.now(); }
+          }
+        },
+      }, YT_RATES.map((r) => h('option', { value: String(r) }, r === 1 ? 'Normal speed' : `${r}× speed`))),
+      h('span', { class: 'yt-ab' },
+        h('button', { class: 'btn small ghost ab-btn' + (link.a != null ? ' set' : ''), type: 'button', title: 'Set the loop start to now', onclick: () => mark('a') },
+          'A', link.a != null ? h('span', { class: 'ab-time' }, fmtClock(Math.floor(link.a))) : null),
+        h('button', { class: 'btn small ghost ab-btn' + (link.b != null ? ' set' : ''), type: 'button', title: 'Set the loop end to now', onclick: () => mark('b') },
+          'B', link.b != null ? h('span', { class: 'ab-time' }, fmtClock(Math.floor(link.b))) : null),
+        h('button', {
+          class: 'btn small loop-btn' + (looping ? ' active' : ''), type: 'button', disabled: !loopReady(link),
+          title: loopReady(link) ? (looping ? 'Stop looping' : 'Play A to B over and over') : 'Set A and B first',
+          onclick: () => (looping ? stopLoop(link) : startLoop(link)),
+        }, looping ? '⟲ Looping' : '⟲ Loop'),
+        link.a != null || link.b != null
+          ? iconBtn('✕', 'Clear the loop', false, () => { delete link.a; delete link.b; ytLooping.delete(link.id); save(); refreshPractice(link); })
+          : null));
+  }
+
+  function practiceBar(link) {
+    const bar = h('div', { class: 'yt-practice', 'data-link-id': link.id });
+    drawPractice(bar, link);
+    return bar;
+  }
+
+  /** Loops one section of the song's video, from its start time to the next section's. */
+  function sectionLoopButton(song, s) {
+    const l = syncLink(song);
+    const next = song.sections.filter((x) => x.at != null && x.at > s.at).sort((x, y) => x.at - y.at)[0];
+    if (!l || !next || location.protocol === 'file:') return null;
+    const on = ytLooping.has(l.id) && l.a === s.at && l.b === next.at;
+    return h('button', {
+      class: 'chip time-chip loop-chip' + (on ? ' active' : ''), type: 'button', 'data-a': s.at, 'data-b': next.at,
+      title: `Loop this section (${fmtClock(s.at)} to ${fmtClock(next.at)})`,
+      onclick: (e) => {
+        if (ytLooping.has(l.id) && l.a === s.at && l.b === next.at) { stopLoop(l); return; }
+        if (!frameFor(l)) return;
+        l.a = s.at; l.b = next.at; save();
+        startLoop(l);
+      },
+    }, '⟲');
+  }
 
   const syncFrame = (song) => { const l = syncLink(song); return l ? document.querySelector(`iframe[data-link-id="${l.id}"]`) : null; };
 
@@ -2046,7 +2181,9 @@
     const l = syncLink(song);
     if (!l) return null;
     if (!editable) {
-      return s.at == null ? null : h('button', { class: 'chip time-chip', type: 'button', title: 'Play the video from here', onclick: () => seekToSection(song, s) }, '▶ ' + fmtClock(s.at));
+      return s.at == null ? null : h('span', { class: 'time-group' },
+        h('button', { class: 'chip time-chip', type: 'button', title: 'Play the video from here', onclick: () => seekToSection(song, s) }, '▶ ' + fmtClock(s.at)),
+        sectionLoopButton(song, s));
     }
     const input = h('input', {
       class: 'section-time', value: s.at == null ? '' : fmtClock(s.at), placeholder: '0:00', title: 'Where this section starts in the video', 'aria-label': 'Start time',
@@ -2144,6 +2281,7 @@
     const bar = m && m.kind === 'spotify' && (m.type === 'track' || m.type === 'episode');
     return h('div', { class: 'link-card' + (m && m.kind !== 'link' ? ' media' : '') + (bar ? ' wide' : '') },
       m ? mediaEmbed(m, link.label, link.id) : null,
+      m && m.kind === 'youtube' && location.protocol !== 'file:' ? practiceBar(link) : null,
       h('div', { class: 'link-row' },
         editable
           ? h('input', { class: 'link-label', value: link.label, placeholder: 'Label', oninput: (e) => { link.label = e.target.value; save(); } })
@@ -3617,6 +3755,15 @@
       notes: () => [9, 8, 7, 6, 5, 4, 3, 2, 1].flatMap((p) => [0, 1, 2, 3].map((k) => ({ s: 0, f: p + k }))),
     },
     {
+      id: 'power', name: 'Power chord shifts', focus: 'Shifting', movable: true, start: 3,
+      tip: 'Root with finger 1, the 5th and octave with fingers 3 and 4. Slide the same shape; mute the other strings with your fretting hand.',
+      notes: (st) => {
+        // Root on the low E or A string, plus the 5th and octave two frets up on the next two strings.
+        const pc = (s, f) => ({ s, f, with: [{ s: s + 1, f: f + 2 }, { s: s + 2, f: f + 2 }] });
+        return [[0, 0], [0, 3], [0, 5], [0, 3], [1, 0], [1, 2], [1, 3], [0, 5]].flatMap(([s, k]) => [pc(s, st + k), pc(s, st + k)]);
+      },
+    },
+    {
       id: 'pentatonic', name: 'Minor pentatonic run', focus: 'Speed', movable: true, start: 5,
       tip: 'Box 1 up and down. The start fret is the key: fret 5 = A minor, fret 7 = B minor.',
       notes: (st) => {
@@ -3769,6 +3916,7 @@
     { id: 'beginner', name: 'Beginner', chords: ['G', 'C', 'D', 'Em', 'Am', 'A', 'E', 'Dm'] },
     { id: 'intermediate', name: '7ths & sus', chords: ['A7', 'D7', 'E7', 'G7', 'C7', 'B7', 'Am7', 'Em7', 'Dm7', 'Cmaj7', 'Fmaj7', 'Asus2', 'Dsus2', 'Dsus4', 'Asus4', 'Esus4', 'Cadd9'] },
     { id: 'barre', name: 'Barre chords', chords: ['F', 'Bm', 'F#m', 'B', 'C#m', 'Gm', 'Cm', 'Bb', 'Fm', 'G#m', 'Ab', 'F7', 'Bb7'] },
+    { id: 'power', name: 'Power chords', chords: ['E5', 'A5', 'D5', 'G5', 'C5', 'F5', 'B5', 'F#5', 'Bb5', 'D#5', 'G#5', 'C#5'] },
     { id: 'all', name: 'Everything', chords: null },
     { id: 'songs', name: 'From my songs', chords: null },
     { id: 'mine', name: 'My Chord Book', chords: null },
@@ -3776,7 +3924,7 @@
 
   function drillBank(id) {
     let list;
-    if (id === 'all') list = DRILL_BANKS.slice(0, 3).flatMap((b) => b.chords);
+    if (id === 'all') list = DRILL_BANKS.filter((b) => b.chords).flatMap((b) => b.chords);
     else if (id === 'songs') list = allSongChords().map((c) => c.name);
     else if (id === 'mine') list = library.chords.map((c) => c.name);
     else list = (DRILL_BANKS.find((b) => b.id === id) || DRILL_BANKS[0]).chords;

@@ -24,12 +24,17 @@ There's no account and nothing to sign up for. Your songs are saved on your own 
 - **Sections and lyrics.** Write chords with `|` between bars, or put them in the lyrics like `[G]Here comes the [C]sun`. The sheet shows the chords above the words.
 - **Play a section.** Hear a section's chords with its strum pattern at the song's tempo.
 - **Transpose.** Move a song to any key, with a capo hint for playing it with the original shapes.
-- **Everything else a song needs.** Tempo player with tap tempo, time signature, tuning, capo and key, an acoustic or electric tone setup, and separate tracks (lead, rhythm, solo) with tab.
+- **Guitar parts.** Each song can have more than one part (rhythm, lead, solo, riffs). Switch between them from the **Guitar part** menu.
+- **Tab you can hear.** Type tab the usual way, six lines with fret numbers, and press **▶ Play**. It plays in the song's tuning and capo, at the speed you pick.
+- **Sheet music.** Add a sheet music part to see standard notation and tab together, with a player that follows along, slows down to 25%, loops, and counts you in. Import a Guitar Pro (`.gp`, `.gp3`–`.gp5`, `.gpx`) or MusicXML file, write the music yourself, or turn any tab part into sheet music with one click.
+- **Section times.** Give each section the time it starts in the song's YouTube video. On the sheet, ▶ 1:23 jumps the video there, and the section being played is marked as the video runs.
+- **Pedalboard.** Build each tone as a board of drawn pedals, from guitar to amp. Every song in the Song library comes with a board to start from. Pick from the pedal shop (every common type plus well-known models with their real knob names), set the knobs, switch pedals on and off, and drag them into order. Design your own layout for any pedal that isn't there.
+- **Everything else a song needs.** Tempo player with tap tempo, time signature, tuning, capo and key, and an acoustic or electric tone setup.
 - **Listen & Learn.** Spotify and YouTube players right on the song page, plus one-click searches for lessons and chord charts.
 
 **Practice**
 - **Scales.** Ten scales on the full fretboard or one box at a time, with playback at the speed you pick.
-- **Warm-ups.** Finger exercises with tab and a play-along, plus a chord-change drill that shows the *next* chord so you're always ready for it.
+- **Warm-ups.** Finger exercises with tab and a play-along, plus a chord-change drill that shows the *next* chord so you're always ready for it. Write your own warm-ups as tab, or copy a built-in one and change it. A warm-up can move up a fret each time it loops.
 - **Theory.** Find every place a note lives on the neck, see the tones that make up any chord, explore the circle of fifths, and hear each interval next to a song that starts with it.
 - **Tunings and a tuner.** Fourteen tunings you can hear string by string, the songs that use each one, and a built-in tuner that uses your microphone.
 
@@ -62,13 +67,17 @@ Switch to **Sheet** for a clean page to play from. **▶ Play** on a section str
 
 ![A song sheet](docs/screenshots/sheet-song.png)
 
-### 5. Practice
+### 5. Lead parts, tab and sheet music
+
+Open the **Guitar part** menu above the chords and choose **+ Add a part**. A **Tab** part holds typed tab, one box per section, with **▶ Play** to hear it. A **Sheet music** part shows notation and tab together. Import a Guitar Pro or MusicXML file, or write the notes in the text box (**How to write it** lists everything you need, starting with `3.6` for fret 3 on the low E string). **Make sheet music** turns a tab part into a sheet music part.
+
+### 6. Practice
 
 **Scales** shows any scale across the neck or in boxes, and plays exactly what's on screen.
 
 ![Scales](docs/screenshots/scales.png)
 
-**Warm-ups** has finger exercises and the chord-change drill. Pick 2–4 chords or a whole chord bank, set the tempo, and press Start.
+**Warm-ups** has finger exercises and the chord-change drill. Pick 2–4 chords or a whole chord bank, set the tempo, and press Start. Under **My warm-ups**, press **+ New warm-up** to write your own as tab, or press **Make it mine** on any built-in exercise to start from a copy.
 
 ![Warm-ups](docs/screenshots/warmups.png)
 
@@ -82,7 +91,7 @@ Switch to **Sheet** for a clean page to play from. **▶ Play** on a section str
 
 ![Tunings and tuner](docs/screenshots/tunings.png)
 
-### 6. Keep your songs safe
+### 7. Keep your songs safe
 
 Open **⚙ Settings** at the bottom of the sidebar to download a backup, restore one, set the volume, or install the app.
 
@@ -138,7 +147,7 @@ The 10 preset songs are a starting point, not transcriptions. Their chord charts
 
 ## How it's built
 
-Plain HTML, CSS and JavaScript, with no framework, no build step and no dependencies. Sound is made live with the Web Audio API: a plucked-string model for chords and notes, and a click for the metronome. The tuner uses the YIN pitch-detection method. Fonts come from Google Fonts: Permanent Marker, Caveat, Kalam and Special Elite.
+Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is made live with the Web Audio API: a plucked-string model for chords and notes, and a click for the metronome. The tuner uses the YIN pitch-detection method. Fonts come from Google Fonts: Permanent Marker, Caveat, Kalam and Special Elite. Sheet music is drawn and played by [alphaTab](https://alphatab.net), which is included in `vendor/alphatab/` and loads only when you open a sheet music part.
 
 | File | What it holds |
 | --- | --- |
@@ -148,6 +157,7 @@ Plain HTML, CSS and JavaScript, with no framework, no build step and no dependen
 | `starter-songs.js` | The 10 Song library presets |
 | `styles.css` | The notebook look |
 | `sw.js`, `manifest.webmanifest` | Offline support and app install |
+| `vendor/alphatab/` | alphaTab, its music font and its soundfont, for sheet music |
 
 ## Contributing
 
@@ -156,3 +166,9 @@ Ideas, bug reports and pull requests are welcome. Open an issue to say what you'
 ## License
 
 [MIT](LICENSE). Free to use, change and share.
+
+Included third-party files keep their own licenses:
+
+- [alphaTab](https://github.com/CoderLine/alphaTab) 1.9.0, under the [Mozilla Public License 2.0](vendor/alphatab/LICENSE).
+- [Bravura](https://github.com/steinbergmedia/bravura) music font, under the [SIL Open Font License 1.1](vendor/alphatab/font/Bravura-OFL.txt).
+- Sonivox soundfont, under the [Apache License 2.0](vendor/alphatab/soundfont/LICENSE).

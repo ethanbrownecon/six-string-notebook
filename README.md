@@ -127,7 +127,7 @@ You can also just open `index.html` in a browser. Everything works except YouTub
 
 Your songs, chords and settings live in your browser's local storage on your device. Nothing is uploaded, and there's no tracking or analytics.
 
-Each browser keeps its own copy, so songs you add in Chrome won't show up in Safari. Use **Settings → Download backup** to keep a copy or to move your songs somewhere else, and **Restore from file** to load them back. The app also asks the browser to protect its storage from automatic clean-up.
+Each browser keeps its own copy, so songs you add in Chrome won't show up in Safari. Tabs in the same browser share one copy: you can have the app open in several at once, and song changes made in one show up in the others. Use **Settings → Download backup** to keep a copy or to move your songs somewhere else, and **Restore from file** to load them back. The app also asks the browser to protect its storage from automatic clean-up.
 
 ## About the Song library
 

@@ -192,8 +192,10 @@
   let loadProblem = '';
 
   function load() {
+    let loaded = false;
     try {
-      const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      const stored = localStorage.getItem(STORE_KEY);
+      const d = JSON.parse(stored || 'null');
       if (d && Array.isArray(d.songs)) {
         // Starter songs saved before guitar type and tones existed pick those up here.
         for (const raw of d.songs) {
@@ -240,6 +242,8 @@
         }
         songs = d.songs.map(normalizeSong);
         currentId = d.currentId;
+        syncedRaw = stored;
+        loaded = true;
       }
     } catch (e) {
       console.error('Could not read saved songs', e);
@@ -267,6 +271,10 @@
     const firstRun = !songs.length;
     seedStarterSongs();
     if ((!current() || firstRun) && songs.length) currentId = songs[0].id;
+    // Store the updated form of older saves, so every open tab works from the same ids.
+    if (loaded) {
+      try { writeSongs(); } catch (e) { /* storage full: the next save reports it */ }
+    }
   }
 
   /** Adds each starter song once. A deleted starter song does not come back. */
@@ -284,7 +292,7 @@
     }
     prefs.seeded = seeded;
     savePrefs();
-    if (added) localStorage.setItem(STORE_KEY, JSON.stringify({ songs, currentId }));
+    if (added) writeSongs();
   }
 
   let savedTimer;
@@ -296,9 +304,139 @@
     savedTimer = setTimeout(() => (el.textContent = ''), 1200);
   }
 
+  // ---------- more than one open tab ----------
+  // Every tab holds all the songs in memory and saves them as one item. Before a save,
+  // and whenever another tab saves, the stored songs are merged in: what this tab last
+  // read or wrote (syncedRaw) shows which side added, changed or deleted something.
+  let syncedRaw = null;
+
+  const sameData = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  /** A list whose items can be matched up by id (songs, sections, links, tones…). */
+  const isIdList = (v) => Array.isArray(v) && v.every((x) => isPlain(x) && x.id) && new Set(v.map((x) => x.id)).size === v.length;
+
+  /** Three-way merge of one value. When both sides changed the same thing, mine wins. */
+  function mergeValue(base, mine, theirs, key) {
+    if (sameData(mine, theirs) || sameData(theirs, base)) return mine;
+    if (sameData(mine, base) || mine === undefined) return theirs;
+    if (key === 'updated') return Math.max(mine, theirs);
+    if (isIdList(mine) && isIdList(theirs)) return mergeLists(isIdList(base) ? base : [], mine, theirs);
+    if (isPlain(mine) && isPlain(theirs) && !mine.frets) { // a chord shape is one value
+      const out = {};
+      for (const k of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
+        const v = mergeValue(isPlain(base) ? base[k] : undefined, mine[k], theirs[k], k);
+        if (v !== undefined) out[k] = v;
+      }
+      return out;
+    }
+    return mine;
+  }
+
+  /** Merges lists by item id. An item deleted on one side stays only if the other side changed it. */
+  function mergeLists(base, mine, theirs) {
+    const [b, m, t] = [base, mine, theirs].map((list) => new Map(list.map((x) => [x.id, x])));
+    const mineMoved = !sameData([...b.keys()], [...m.keys()]);
+    const [lead, other] = mineMoved ? [m, t] : [t, m];
+    const ids = [...lead.keys()];
+    let prev = null;
+    for (const id of other.keys()) {
+      if (!lead.has(id)) ids.splice(ids.indexOf(prev) + 1, 0, id); // after the item it followed
+      prev = id;
+    }
+    const out = [];
+    for (const id of ids) {
+      if (m.has(id) && t.has(id)) out.push(mergeValue(b.get(id), m.get(id), t.get(id)));
+      else {
+        const only = m.get(id) || t.get(id);
+        if (!b.has(id) || !sameData(b.get(id), only)) out.push(only);
+      }
+    }
+    return out;
+  }
+
+  /** Makes target equal to value, keeping its objects, because the open page points at them. */
+  function patchObject(target, value) {
+    for (const k of Object.keys(target)) if (!(k in value)) delete target[k];
+    for (const [k, v] of Object.entries(value)) {
+      if (isIdList(target[k]) && isIdList(v)) patchList(target[k], v);
+      else if (isPlain(target[k]) && isPlain(v)) patchObject(target[k], v);
+      else if (Array.isArray(v) && Array.isArray(target[k]) && v.length === target[k].length && [...v, ...target[k]].every(isPlain)) {
+        v.forEach((x, i) => patchObject(target[k][i], x)); // pedal knobs have no ids
+      }
+      else target[k] = v;
+    }
+  }
+
+  function patchList(target, list) {
+    const old = new Map(target.map((x) => [x.id, x]));
+    target.splice(0, target.length, ...list.map((v) => {
+      const item = old.get(v.id);
+      if (!item) return v;
+      patchObject(item, v);
+      return item;
+    }));
+  }
+
+  /** Brings in what other tabs saved since this tab last read or wrote the songs. */
+  function pullSongs() {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw === null || raw === syncedRaw) return;
+    const parse = (text) => {
+      try {
+        const d = JSON.parse(text);
+        return d && Array.isArray(d.songs) ? d.songs : null;
+      } catch (e) { return null; }
+    };
+    const clean = (list) => JSON.parse(JSON.stringify(list.map(normalizeSong)));
+    const theirs = parse(raw);
+    if (!theirs) return;
+    const mine = clean(songs);
+    const merged = mergeLists(clean(parse(syncedRaw) || []), mine, clean(theirs));
+    syncedRaw = raw;
+    if (sameData(merged, mine)) return;
+
+    const open = current();
+    const before = JSON.stringify(mine.find((s) => s.id === currentId));
+    patchList(songs, merged);
+    if (open && !current()) {
+      const next = sortByTitle(songs)[0];
+      currentId = next ? next.id : null;
+      if (tab === 'songs') {
+        setTab('allsongs');
+        toast(`"${open.title || 'Untitled'}" was deleted in another tab.`);
+      }
+    }
+    renderSongList();
+    const openChanged = before !== JSON.stringify(merged.find((s) => s.id === currentId));
+    if (tab === 'songs' ? openChanged : ['home', 'allsongs', 'settings'].includes(tab)) refreshSoon();
+  }
+
+  let refreshTimer;
+  /** Redraws the page after another tab's change, once nobody is typing in it. */
+  function refreshSoon() {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      const main = $('#main');
+      const el = document.activeElement;
+      const typing = document.hasFocus() && main.contains(el) && el.matches('input, textarea, select');
+      if (typing || $('#modal-root').firstChild) { refreshSoon(); return; }
+      const y = main.scrollTop;
+      renderMain();
+      main.scrollTop = y;
+    }, 400);
+  }
+
+  /** Writes the songs, together with anything other tabs saved. Throws when storage is full. */
+  function writeSongs() {
+    pullSongs();
+    const raw = JSON.stringify({ songs, currentId });
+    if (raw !== localStorage.getItem(STORE_KEY)) localStorage.setItem(STORE_KEY, raw);
+    syncedRaw = raw;
+  }
+
   function persist() {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ songs, currentId }));
+      writeSongs();
       flashSaved();
       return true;
     } catch (e) {
@@ -942,6 +1080,7 @@
   }
 
   function renderMain() {
+    clearTimeout(refreshTimer);
     closePopover();
     stopTuningPlay();
     stopDrill();
@@ -4502,7 +4641,7 @@
         h('input', { type: 'range', min: 0, max: 10, step: 0.5, value: k.v, oninput: (e) => { k.v = +e.target.value; val.textContent = String(k.v); save(); drawPreview(); } }), val);
     }));
     const i = () => t.pedals.indexOf(p);
-    const move = (d) => { const a = i(), b = a + d; if (b < 0 || b >= t.pedals.length) return; [t.pedals[a], t.pedals[b]] = [t.pedals[b], t.pedals[a]]; save(); redraw(); };
+    const move = (d) => { const a = i(), b = a + d; if (a < 0 || b < 0 || b >= t.pedals.length) return; [t.pedals[a], t.pedals[b]] = [t.pedals[b], t.pedals[a]]; save(); redraw(); };
     const done = () => { modalOnDismiss = null; closeModal(); redraw(); };
     openModal(p.name || 'Pedal',
       h('div', { class: 'modal-body pedal-edit' },
@@ -4512,7 +4651,7 @@
           h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.on, onchange: (e) => { p.on = e.target.checked; save(); drawPreview(); } }), ' On'),
           h('label', { class: 'pedal-color' }, 'Color ', h('input', { type: 'color', value: p.color, oninput: (e) => { p.color = e.target.value; save(); drawPreview(); } })),
           h('textarea', { class: 'modal-input', rows: 2, placeholder: 'Notes: when to step on it, how it should sound…', value: p.settings, oninput: (e) => { p.settings = e.target.value; save(); } }))),
-      [h('button', { class: 'btn danger', type: 'button', onclick: () => { t.pedals.splice(i(), 1); save(); done(); } }, 'Remove'),
+      [h('button', { class: 'btn danger', type: 'button', onclick: () => { if (i() >= 0) t.pedals.splice(i(), 1); save(); done(); } }, 'Remove'),
         h('button', { class: 'btn ghost', type: 'button', title: 'Earlier in the chain', onclick: () => move(-1) }, '← Move'),
         h('button', { class: 'btn ghost', type: 'button', title: 'Later in the chain', onclick: () => move(1) }, 'Move →'),
         h('span', { class: 'spacer' }),
@@ -5430,6 +5569,9 @@
     });
     $('#main').addEventListener('scroll', closePopover, { passive: true });
     window.addEventListener('resize', closePopover);
+    // Another tab saved. A tab restored from the back/forward cache missed those events.
+    window.addEventListener('storage', (e) => { if (e.key === STORE_KEY) pullSongs(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pullSongs(); });
     receiveTransfer();
     renderTabs();
     renderAll();

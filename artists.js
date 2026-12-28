@@ -72,12 +72,16 @@ const ArtistLookup = (function () {
       .sort((a, b) => (a.year || '9999').localeCompare(b.year || '9999') || a.title.localeCompare(b.title));
   }
 
-  /** Song titles on an album, in order, from its first official release (later ones add bonus tracks). */
-  async function songs(albumId, signal) {
-    const d = await get(`release?release-group=${albumId}&status=official&limit=100&fmt=json`, signal);
+  /**
+   * Song titles on an album, in order, from its first official release (later ones add bonus tracks).
+   * Releases with the album's own title come first: other titles can be a different track list for another country.
+   */
+  async function songs(album, signal) {
+    const d = await get(`release?release-group=${album.id}&status=official&limit=100&fmt=json`, signal);
     const releases = d.releases || [];
     if (!releases.length) return [];
-    const first = [...releases].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'))[0];
+    const renamed = (r) => (plain(r.title) === plain(album.title) ? 0 : 1);
+    const first = [...releases].sort((a, b) => renamed(a) - renamed(b) || (a.date || '9999').localeCompare(b.date || '9999'))[0];
     const full = await get(`release/${first.id}?inc=recordings&fmt=json`, signal);
     const titles = (full.media || [])
       .flatMap((m) => m.tracks || [])
@@ -92,7 +96,7 @@ const ArtistLookup = (function () {
     return s.replace(/[^\p{L}\p{N}]/gu, '') || s.trim();
   };
 
-  const VERSION = /\b(remaster(ed)?|live|demo|mix|remix|mono|stereo|version|edit|acoustic|unplugged|take \d+|bonus track)\b/i;
+  const VERSION = /\b(remaster(ed)?|live|demo|mix|remix|mono|stereo|version|edit|acoustic|unplugged|instrumental|vocal|take \d+|bonus track)\b/i;
 
   /** Same key for the same song: "Lithium", "Lithium (live)" and "Lithium - 2011 Remaster" match. */
   function songKey(title) {

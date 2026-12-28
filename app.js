@@ -1846,7 +1846,7 @@
       const free = (r) => r.titles.filter((t) => !owned(t));
       const wanted = (r) => (r.titles ? r.picked.size > 0 : r.all);
       const load = (r) => {
-        r.loading = r.loading || ArtistLookup.songs(r.album.id, stop.signal).then((titles) => {
+        r.loading = r.loading || ArtistLookup.songs(r.album, stop.signal).then((titles) => {
           r.titles = titles;
           if (r.all) r.picked = new Set(free(r));
           drawRow(r);

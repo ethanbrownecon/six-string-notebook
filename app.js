@@ -986,6 +986,7 @@
       view === 'sheet' ? transposeBar(song) : null,
       h('span', { class: 'spacer' }),
       h('span', { id: 'save-status', class: 'tool-label' }),
+      h('button', { class: 'btn small dark', type: 'button', title: 'Send this song to someone', onclick: () => shareSong(song) }, 'Share'),
       h('button', { class: 'btn small dark', type: 'button', onclick: printSheet }, 'Print'),
       h('button', { class: 'btn small dark danger', type: 'button', onclick: () => deleteSong(song) }, 'Delete song'));
   }
@@ -2364,6 +2365,175 @@
     card.append(...parts.filter(Boolean)); // DOM append would print "null" for empty slots
   }
 
+  // ---------- sharing a song ----------
+  // A shared song travels inside the link itself, or in a small file. Nothing is uploaded.
+  const PUBLIC_URL = 'https://ethanbrownecon.github.io/six-string-notebook/';
+  // Chat apps cut off or refuse very long links, so past this the file is the way to go.
+  const LONG_LINK = 8000;
+
+  /** The address shared links open: this copy of the app, or the website when this copy only runs here. */
+  function shareBase() {
+    const local = !location.protocol.startsWith('http') || /^(localhost|127\.|\[::1\])/.test(location.hostname);
+    return local ? PUBLIC_URL : location.origin + location.pathname;
+  }
+
+  function shareSong(song) {
+    const own = songKind(song) === 'mine';
+    const byInput = h('input', { class: 'modal-input', value: str(prefs.shareName), placeholder: 'Your name (optional)', maxlength: 60, autocomplete: 'off' });
+    const notesBox = h('input', { type: 'checkbox' });
+    const linkInput = h('input', { class: 'modal-input share-link', readonly: true, 'aria-label': 'Link to this song', onfocus: (e) => e.target.select() });
+    const msg = h('p', { class: 'hint' });
+    const copyBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => copy() }, 'Copy link');
+    const sendBtn = navigator.share ? h('button', { class: 'btn', type: 'button', onclick: () => navigator.share({ title: song.title || 'Untitled', url: linkInput.value }).catch(() => {}) }, 'Send…') : null;
+    const packed = () => SongShare.pack(song, { by: byInput.value.trim(), notes: notesBox.checked, lyrics: own, isChord });
+
+    let turn = 0;
+    async function refresh() {
+      const mine = ++turn;
+      let url = '';
+      try { url = shareBase() + '#song=' + await SongShare.encode(packed()); } catch (e) { /* old browser: the file still works */ }
+      if (mine !== turn) return;
+      const usable = !!url && url.length <= LONG_LINK;
+      linkInput.value = usable ? url : '';
+      linkInput.hidden = !usable;
+      copyBtn.disabled = !usable;
+      if (sendBtn) sendBtn.disabled = !usable;
+      msg.textContent = usable ? '' : url ? 'This song is too long for a link. Download the file and send that instead.' : "This browser can't make links. Download the file and send that instead.";
+    }
+    async function copy() {
+      try {
+        await navigator.clipboard.writeText(linkInput.value);
+        toast('Link copied.');
+      } catch (e) {
+        linkInput.focus();
+        msg.textContent = 'Press Ctrl+C or ⌘C to copy the link.';
+      }
+    }
+    function download() {
+      const blob = new Blob([JSON.stringify(packed(), null, 1)], { type: 'application/json' });
+      const name = (song.title || 'untitled').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'song';
+      const a = h('a', { href: URL.createObjectURL(blob), download: `${name}.song.json` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+    byInput.addEventListener('input', () => { prefs.shareName = byInput.value.trim(); savePrefs(); refresh(); });
+    notesBox.addEventListener('change', refresh);
+    const hasLyrics = song.sections.some((s) => s.lyrics.trim());
+    openModal('Share song',
+      h('div', { class: 'modal-body cover-form' },
+        h('p', { class: 'confirm-text' }, `Anyone with the link can see "${song.title || 'Untitled'}" and add a copy to their own notebook. Changes you make later don't reach copies already shared.`),
+        h('label', null, 'From', byInput),
+        song.notes ? h('label', { class: 'share-check' }, notesBox, own ? ' Include my ideas' : ' Include my notes') : null,
+        hasLyrics ? h('p', { class: 'hint' }, own ? 'Your lyrics are included.' : 'Lyrics are left out, because this is not marked as your own song. The chords are kept.') : null,
+        linkInput, msg),
+      [h('button', { class: 'btn ghost', type: 'button', onclick: download }, 'Download file'), h('span', { class: 'spacer' }), sendBtn, copyBtn]);
+    refresh();
+  }
+
+  /** A shared song made safe to use: known fields only, sensible numbers, and ids of its own. */
+  function readShared(d) {
+    const s = normalizeSong(SongShare.withNewIds(d.song, uid));
+    s.id = uid();
+    s.kind = 'library'; // someone else's song, so not one of "My songs"
+    s.updated = Date.now();
+    if (s.capo != null) s.capo = Math.round(Math.max(0, Math.min(12, s.capo)));
+    if (s.bpm != null) s.bpm = Math.max(20, Math.min(300, s.bpm));
+    for (const x of s.sections) x.repeat = Math.round(Math.min(64, x.repeat));
+    if (!s.artist) s.artist = str(d.by).slice(0, 60);
+    return s;
+  }
+
+  const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const hasMusic = (s) => s.tracks.length > 0 || s.sections.some((x) => x.progression.trim() || x.lyrics.trim());
+
+  /** Puts a shared version into a song that has no chords yet. What the user filled in stays. */
+  function fillSong(song, from) {
+    for (const k of ['album', 'genre', 'key', 'capo', 'bpm', 'timeSig', 'tuning', 'instrument', 'notes']) {
+      if ((song[k] == null || song[k] === '') && from[k] != null) song[k] = from[k];
+    }
+    song.chords = { ...from.chords, ...song.chords };
+    song.patterns.push(...from.patterns);
+    song.sections = from.sections;
+    song.tones.push(...from.tones);
+    song.tracks = from.tracks;
+    if (!song.links.length) { song.links = from.links; song.syncLinkId = from.syncLinkId; }
+    song.updated = Date.now();
+  }
+
+  /** Shows a shared song and asks what to do with it. Nothing is saved before the user picks. */
+  function offerShared(d) {
+    let s;
+    try { s = readShared(d); } catch (e) { toast('That shared song could not be read.'); return; }
+    const by = str(d.by).slice(0, 60);
+    const open = (id) => {
+      for (const f of ['#search', '#filter-artist', '#filter-genre', '#filter-guitar', '#filter-status']) if ($(f)) $(f).value = '';
+      view = 'sheet';
+      selectSong(id);
+    };
+    const add = () => { songs.push(s); open(s.id); toast('Added to your Song library.'); };
+    const twin = s.title.trim() ? songs.find((x) => sameName(x.title, s.title) && sameName(x.artist, s.artist)) : null;
+    const fillable = twin && !hasMusic(twin) && hasMusic(s);
+    const chips = [s.key && `key ${s.key}`, s.capo > 0 && `capo ${s.capo}`, s.bpm && `${s.bpm} bpm`, s.tuning && s.tuning !== 'Standard' && s.tuning, ...s.tracks.map((t) => t.name || 'Extra part')].filter(Boolean);
+    openModal('Shared song',
+      h('div', { class: 'modal-body' },
+        h('div', { class: 'share-title' }, s.title || 'Untitled'),
+        h('p', { class: 'hint' }, [s.artist && `by ${s.artist}`, by && by !== s.artist && `shared by ${by}`].filter(Boolean).join(' · ')),
+        h('div', { class: 'song-card-chips' }, chips.map((t) => h('span', { class: 'chip' }, t))),
+        h('div', { class: 'share-preview' }, s.sections.map((x) => h('div', null,
+          h('h3', null, (x.name || 'Section') + (x.repeat > 1 ? ` ×${x.repeat}` : '')),
+          x.progression.trim() || !x.lyrics ? barsView(x.progression, (c) => playChordName(s, c)) : null,
+          x.lyrics ? lyricsView(x.lyrics, (c) => playChordName(s, c)) : null))),
+        twin ? h('p', { class: 'hint' }, fillable
+          ? 'You have this song without chords. You can fill it in with this version.'
+          : 'You already have a song with this name. Adding this one keeps both.') : null),
+      [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Not now'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn' + (fillable ? '' : ' primary'), type: 'button', onclick: add }, fillable ? 'Add as a new song' : 'Add to Song library'),
+        fillable ? h('button', { class: 'btn primary', type: 'button', onclick: () => {
+          if (!songs.includes(twin)) { add(); return; } // deleted meanwhile, for example in another tab
+          fillSong(twin, s);
+          open(twin.id);
+          toast('Chords filled in.');
+        } }, 'Fill in my song') : null].filter(Boolean));
+  }
+
+  async function openShareCode(code) {
+    let d;
+    try { d = await SongShare.decode(code); } catch (e) {
+      toast('That link does not hold a whole song. Ask for it again.');
+      return;
+    }
+    offerShared(d);
+  }
+
+  /** Opens the song in the page's own address, then clears it so a reload doesn't ask again. */
+  function receiveShared() {
+    const code = SongShare.codeIn(location.hash);
+    if (!code) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    openShareCode(code);
+  }
+
+  /** For links opened in another browser than the notebook, such as an app on the home screen. */
+  function openSharedDialog() {
+    const input = h('input', { class: 'modal-input', placeholder: 'Paste the link', autocomplete: 'off', spellcheck: false });
+    const msg = h('p', { class: 'hint' });
+    const go = () => {
+      const code = SongShare.codeIn(input.value);
+      if (!code) { msg.textContent = "That doesn't look like a shared song link."; input.focus(); return; }
+      openShareCode(code);
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    openModal('Open a shared song',
+      h('div', { class: 'modal-body cover-form' }, h('label', null, 'Link', input), msg),
+      [h('button', { class: 'btn ghost', type: 'button', onclick: () => { closeModal(); $('#restore-file').click(); } }, 'Choose a file'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn primary', type: 'button', onclick: go }, 'Open')]);
+    setTimeout(() => input.focus(), 0);
+  }
+
   // ---------- backup ----------
   /** Downloads songs, library and settings as one JSON file. */
   function downloadBackup() {
@@ -2383,6 +2553,7 @@
     reader.onload = () => {
       let d;
       try { d = JSON.parse(reader.result); } catch (e) { d = null; }
+      if (SongShare.isShared(d)) { offerShared(d); return; }
       if (!d || !['six-string-notebook', 'songtracker'].includes(d.app) || !Array.isArray(d.songs)) {
         toast(`That file is not a ${APP_NAME} backup.`);
         return;
@@ -5333,6 +5504,7 @@
         row('Backup',
           h('button', { class: 'btn', type: 'button', onclick: downloadBackup }, 'Download backup'),
           h('button', { class: 'btn', type: 'button', onclick: () => $('#restore-file').click() }, 'Restore from file')),
+        row('Shared songs', h('button', { class: 'btn', type: 'button', onclick: openSharedDialog }, 'Open a shared song')),
         row('Song library',
           missingPresets.length
             ? h('button', { class: 'btn', type: 'button', onclick: () => {
@@ -5429,11 +5601,13 @@
       if (openPop && !openPop.contains(e.target) && !openPop._owner.contains(e.target)) closePopover();
     });
     $('#main').addEventListener('scroll', closePopover, { passive: true });
+    window.addEventListener('hashchange', receiveShared); // a shared link opened in this same tab
     window.addEventListener('resize', closePopover);
     receiveTransfer();
     renderTabs();
     renderAll();
-    if (!prefs.tourDone) setTimeout(() => showTour(0), 400);
+    // Not over an open question, such as the one about moved songs: closing it would answer it.
+    if (!prefs.tourDone) setTimeout(() => { if (!$('.modal')) showTour(0); }, 400);
     // Ask the browser not to clear saved songs when space runs low.
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     // Offline support and "install as app" (needs http/https, not file://).
@@ -5446,4 +5620,5 @@
   }
 
   init();
+  receiveShared();
 })();

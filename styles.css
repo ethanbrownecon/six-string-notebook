@@ -893,6 +893,13 @@ button.tstring:hover { transform: translateY(-1px); box-shadow: 0 2px 0 rgba(0, 
 
 .cover-form { display: flex; flex-direction: column; gap: 10px; }
 .cover-form label { display: flex; flex-direction: column; gap: 2px; font-size: 15px; color: var(--ink-soft); }
+/* ---------- sharing a song ---------- */
+.modal .share-link { width: 100%; font-family: var(--type); font-size: 14px; border: 1.5px solid rgba(0, 0, 0, .25); background: #fff; }
+.modal .share-link[hidden] { display: none; }
+.cover-form label.share-check { flex-direction: row; align-items: center; gap: 6px; }
+.share-title { font-family: var(--script); font-weight: 700; font-size: 32px; line-height: 1.1; }
+.share-preview { max-height: 44vh; overflow-y: auto; margin-top: 10px; }
+.share-preview h3 { margin: 10px 0 4px; }
 .modal-input { font: inherit; font-size: 20px; padding: 6px 10px; border: 1.5px solid rgba(0, 0, 0, .25); border-radius: 8px; background: #fff; color: var(--ink); }
 .modal-input:focus { outline: none; border-color: var(--blue); }
 

@@ -42,6 +42,7 @@ There's no account and nothing to sign up for. Your songs are saved on your own 
 **Your data**
 - Saves automatically as you type.
 - Back up to a file and restore it, on this computer or another one.
+- **Share a song.** Press **Share** on any song to copy a link or download a small file. Whoever opens it sees the song first, then picks whether to add it. The song travels inside the link, so nothing is uploaded. Lyrics go along only with songs marked as your own.
 - Works offline once it's loaded, and installs like an app.
 
 ## A quick tour
@@ -158,6 +159,7 @@ Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is ma
 | File | What it holds |
 | --- | --- |
 | `index.html` | The page shell and sidebar |
+| `share.js` | Packs a song into a link or file, and reads it back |
 | `app.js` | The app: songs, views, audio, practice tools, settings |
 | `chords.js` | Chord shapes, chord naming and transposing |
 | `starter-songs.js` | The 15 Song library presets |

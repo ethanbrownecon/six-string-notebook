@@ -1,4 +1,4 @@
-const { test, expect, addSong, songRow } = require('./app');
+const { test, expect, addSong, addChorus, chorusChords, songRow } = require('./app');
 
 const openSettings = (page) => page.getByRole('button', { name: '⚙ Settings' }).click();
 
@@ -45,7 +45,7 @@ async function progressions(page) {
 
 test('a backup brings everything back after all data is deleted', async ({ app }) => {
   await addSong(app, 'Porch Song');
-  await app.locator('#sections-card .progression').fill('G | D | Em | C');
+  await addChorus(app, 'G | D | Em | C');
   await addProgression(app, 'Bm | F#m | G | A');
   const file = await downloadBackup(app);
 
@@ -60,7 +60,7 @@ test('a backup brings everything back after all data is deleted', async ({ app }
   await app.reload();
   await songRow(app, 'Porch Song').click();
   await app.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(app.locator('#sections-card .progression')).toHaveValue('G | D | Em | C');
+  await expect(chorusChords(app)).toHaveValue('G | D | Em | C');
   expect(await progressions(app)).toContain('Bm | F#m | G | A');
 });
 

@@ -1,9 +1,9 @@
-const { test, expect, addSong, songRow } = require('./app');
+const { test, expect, addSong, addChorus, chorusChords, songRow } = require('./app');
 
 test('a new song and its edits are still there after a reload', async ({ app }) => {
   await addSong(app, 'Porch Song');
   await app.locator('.artist-input').fill('Test Band');
-  await app.locator('#sections-card .progression').fill('G | D | Em | C');
+  await addChorus(app, 'G | D | Em | C');
   await app.locator('.notes').fill('Slow down in the bridge');
 
   await app.reload();
@@ -12,7 +12,7 @@ test('a new song and its edits are still there after a reload', async ({ app }) 
 
   await expect(app.locator('.title-input')).toHaveValue('Porch Song');
   await expect(app.locator('.artist-input')).toHaveValue('Test Band');
-  await expect(app.locator('#sections-card .progression')).toHaveValue('G | D | Em | C');
+  await expect(chorusChords(app)).toHaveValue('G | D | Em | C');
   await expect(app.locator('.notes')).toHaveValue('Slow down in the bridge');
 });
 

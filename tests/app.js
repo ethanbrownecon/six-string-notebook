@@ -57,7 +57,16 @@ async function addSong(page, title) {
   await base.expect(page.locator('.title-input')).toHaveValue(title);
 }
 
+/** Adds a chorus with these chords to the song open in Edit, whether or not it already has sections. */
+async function addChorus(page, chords) {
+  await page.getByRole('button', { name: '+ Chorus', exact: true }).click();
+  await chorusChords(page).fill(chords);
+}
+
+/** The chords box of the chorus added by addChorus. */
+const chorusChords = (page) => page.locator('#sections-card .progression').last();
+
 /** The song's row in the sidebar. */
 const songRow = (page, title) => page.locator('#song-list .song-item').filter({ has: page.getByText(title, { exact: true }) });
 
-module.exports = { test, expect: base.expect, addSong, songRow };
+module.exports = { test, expect: base.expect, addSong, addChorus, chorusChords, songRow };

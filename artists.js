@@ -60,7 +60,8 @@ const ArtistLookup = (function () {
     }
     return found
       .map((g) => {
-        const extra = (g['secondary-types'] || []).length > 0; // live, compilation, remix…
+        // Live, compilation, remix… A soundtrack can be a regular album: Purple Rain, A Hard Day's Night.
+        const extra = (g['secondary-types'] || []).some((x) => x !== 'Soundtrack');
         return {
           id: g.id,
           title: g.title,

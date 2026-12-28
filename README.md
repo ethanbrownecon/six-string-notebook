@@ -55,6 +55,8 @@ The app opens with a short tour the first time. Here's the same tour with pictur
 
 Click **+ Add song** in the sidebar. Leave it on **Song library** for a song by another artist, or pick **My own song** for one you're writing. The title and artist are optional. The song opens in **Edit** with everything else blank, so you only fill in what you want.
 
+As you type a title, matching songs show up below. Pick one to fill in its artist and album, plus chords, key and tempo when they are available. Or ignore them and type your own. Typing the artist too finds a song faster. What you type for a **Song library** song is sent to [ListenBrainz](https://listenbrainz.org) to find matches; titles of **My own song** entries are not.
+
 To add many songs at once, click **+ Add artist**, search for the artist, and tick the albums or songs you want. You need to be online for this. The song lists come from [MusicBrainz](https://musicbrainz.org), so your search is sent there. For songs that come with chords, press **Browse songs with chords** in the same window.
 
 ### 2. Fill in the info
@@ -168,7 +170,7 @@ Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is ma
 | `starter-songs.js` | The 15 Song library presets |
 | `chart-songs.js` | Chords for 739 chart songs, simplified from the public-domain (CC0) [McGill Billboard annotations](https://ddmal.music.mcgill.ca/research/The_McGill_Billboard_Project_(Chord_Analysis_Dataset)) |
 | `tools/build-chart-songs.js` | Builds `chart-songs.js`; the app doesn't need it |
-| `artists.js` | Artist and album lookup for **+ Add artist** (MusicBrainz) |
+| `artists.js` | Artist, album and song lookup (MusicBrainz and ListenBrainz) |
 | `styles.css` | The notebook look |
 | `sw.js`, `manifest.webmanifest` | Offline support and app install |
 | `vendor/alphatab/` | alphaTab, its music font and its soundfont, for sheet music |

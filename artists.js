@@ -1,11 +1,15 @@
-/* Six String Notebook — looks up an artist's albums and songs for "Add artist".
+/* Six String Notebook — looks up an artist's albums and songs for "Add artist",
+ * and songs by title for "Add song".
  * Song lists come from MusicBrainz (https://musicbrainz.org), a free, open music
  * database whose core data is public domain (CC0). It asks for at most one request
- * per second, so requests wait in line here. Only the search text and MusicBrainz ids are sent. */
+ * per second, so requests wait in line here. Only the search text and MusicBrainz ids are sent.
+ * Song search uses ListenBrainz (https://listenbrainz.org), from the same people: it answers
+ * quickly and puts well-known recordings first more often. It matches whole words only. */
 const ArtistLookup = (function () {
   'use strict';
 
   const API = 'https://musicbrainz.org/ws/2/';
+  const SONG_API = 'https://labs.api.listenbrainz.org/recording-search/json?query=';
   const GAP = 1100; // ms between requests
   const RETRIES = 12; // it often answers "busy" several times in a row before it works
   const cache = new Map();
@@ -91,6 +95,18 @@ const ArtistLookup = (function () {
     return titles.filter((t) => { const k = songKey(t); if (seen.has(k)) return false; seen.add(k); return true; });
   }
 
+  /** Songs matching what is being typed: [{ title, artist, album }], best first. */
+  async function findSongs(title, artist, signal) {
+    const query = `${title} ${artist}`.trim().replace(/\s+/g, ' ').toLowerCase();
+    const path = SONG_API + encodeURIComponent(query);
+    if (!cache.has(path)) {
+      const res = await fetch(path, { signal });
+      if (!res.ok) throw new Error(`ListenBrainz answered ${res.status}`);
+      cache.set(path, await res.json());
+    }
+    return cache.get(path).map((r) => ({ title: r.recording_name || '', artist: r.artist_credit_name || '', album: r.release_name || '' })).filter((r) => r.title && r.artist);
+  }
+
   const plain = (text) => {
     const s = String(text).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/&/g, ' and ');
     return s.replace(/[^\p{L}\p{N}]/gu, '') || s.trim();
@@ -108,5 +124,5 @@ const ArtistLookup = (function () {
 
   const artistKey = (name) => plain(String(name).trim().replace(/^the\s+/i, ''));
 
-  return { search, albums, songs, songKey, artistKey };
+  return { search, albums, songs, findSongs, songKey, artistKey };
 })();

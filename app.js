@@ -1734,6 +1734,102 @@
     return normalizeSong(Object.assign({ capo: null, bpm: null, timeSig: '', tuning: '', instrument: '' }, fields));
   }
 
+  /**
+   * Suggestions under the Add song boxes. Songs that come with chords show at once; other songs
+   * follow after a short pause in typing. Picking one fills in the boxes and remembers what else is
+   * known (album, chords, key, tempo) for fields(). Typing something else forgets it again.
+   */
+  function songSuggestions(title, artist) {
+    const list = h('div', { class: 'suggest-list', role: 'group', 'aria-label': 'Matching songs' });
+    const note = h('div', { class: 'suggest-note', role: 'status' });
+    const el = h('div', { class: 'suggest' }, note, list);
+    const MAX = 6;
+    let on = true, chosen = null, charts = [], timer, search = new AbortController(), online = [];
+    const idOf = (x) => ArtistLookup.songKey(x.title) + '|' + ArtistLookup.artistKey(x.artist);
+    const typed = () => ({ title: title.value.trim(), artist: artist.value.trim() });
+    loadChartSongs().then((c) => { charts = c; if (!chosen) draw(); }).catch(() => {});
+
+    function local(t) {
+      const q = chartKey(t.title), who = ArtistLookup.artistKey(t.artist);
+      return charts.filter((c) => c.key.startsWith(q) && (!who || [...c.artists].some((a) => a.startsWith(who))))
+        .map((c) => ({ title: c.title, artist: c.artist, album: '', chart: c }));
+    }
+
+    function draw() {
+      const t = typed();
+      if (!on || chosen || t.title.length < 2) { list.replaceChildren(); return; }
+      const q = chartKey(t.title), who = ArtistLookup.artistKey(t.artist);
+      const starts = (x) => chartKey(x.title).startsWith(q);
+      // Covers and remixes are rarely what someone wants to learn; chart songs often are.
+      const score = (x) => (chartKey(x.title) === q ? 2 : 0) + (x.chart ? 3 : 0)
+        + (who && ArtistLookup.artistKey(x.artist).startsWith(who) ? 4 : 0)
+        - (/\b(cover|remix|karaoke|tribute|collage|live)\b/i.test(x.title) ? 4 : 0);
+      const found = online.map((x) => ({ ...x, chart: findChart(charts, x.title, x.artist) }));
+      // The online result comes first for a song in both, because it knows the album.
+      let all = [...found, ...local(t).filter((c) => !found.some((x) => x.chart === c.chart))];
+      if (all.some(starts)) all = all.filter(starts);
+      const seen = new Set();
+      all = all.sort((a, b) => score(b) - score(a)).filter((x) => !seen.has(idOf(x)) && seen.add(idOf(x))).slice(0, MAX);
+      const have = new Set(songs.filter((s) => songKind(s) === 'library').map(idOf));
+      // Keep the focused suggestion focused when more results arrive.
+      const at = [...list.children].indexOf(document.activeElement);
+      list.replaceChildren(...all.map((x) => h('button', { class: 'artist-result', type: 'button', onclick: () => choose(x) },
+        h('b', null, x.title), h('span', { class: 'hint' }, [x.artist, x.album].filter(Boolean).join(' · ')),
+        x.chart ? h('span', { class: 'chip' }, 'has chords') : null,
+        have.has(idOf(x)) ? h('span', { class: 'chip' }, 'already added') : null)));
+      if (at >= 0 && list.children.length) list.children[Math.min(at, list.children.length - 1)].focus();
+    }
+
+    function choose(x) {
+      search.abort();
+      clearTimeout(timer);
+      chosen = x;
+      title.value = x.title;
+      artist.value = x.artist;
+      list.replaceChildren();
+      const parts = [x.album && `album (${x.album})`, x.chart && 'chords, key and tempo'].filter(Boolean);
+      note.textContent = parts.length ? `Also fills in: ${parts.join('; ')}. You can change anything later.` : '';
+      title.focus();
+    }
+
+    function typing() {
+      if (chosen && idOf(typed()) !== idOf(chosen)) { chosen = null; note.textContent = ''; }
+      search.abort();
+      clearTimeout(timer);
+      online = [];
+      draw();
+      const t = typed();
+      if (!on || chosen || t.title.length < 3) return;
+      search = new AbortController();
+      const { signal } = search;
+      timer = setTimeout(async () => {
+        try {
+          const found = await ArtistLookup.findSongs(t.title, t.artist, signal);
+          if (signal.aborted) return;
+          online = found;
+          draw();
+        } catch (e) { /* offline or busy: typing your own always works */ }
+      }, 350);
+    }
+
+    for (const box of [title, artist]) {
+      box.addEventListener('input', typing);
+      box.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' && list.firstChild) { e.preventDefault(); list.firstChild.focus(); } });
+    }
+    list.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const cur = document.activeElement;
+      (e.key === 'ArrowDown' ? cur.nextSibling || cur : cur.previousSibling || title).focus();
+    });
+    return {
+      el,
+      enable: (v) => { on = v; el.hidden = !v; typing(); },
+      stop: () => { search.abort(); clearTimeout(timer); },
+      fields: () => (chosen ? { album: chosen.album, ...(chosen.chart ? chartFields(chosen.chart) : {}) } : {}),
+    };
+  }
+
   /** Adds a song: to the Song library (default) or as the user's own song. */
   function newSong(kind = 'library') {
     let pick = kind;
@@ -1741,13 +1837,15 @@
     const artist = h('input', { class: 'modal-input', placeholder: 'Artist (optional)', autocomplete: 'off' });
     const artistField = h('label', null, 'Artist', artist);
     const segWrap = h('div');
+    const suggest = songSuggestions(title, artist);
     const drawSeg = () => {
       segWrap.replaceChildren(kindSeg(pick, (k) => { pick = k; drawSeg(); }));
+      suggest.enable(pick === 'library'); // nothing to look up for the user's own songs
       artist.placeholder = pick === 'mine' ? 'You or your band (optional)' : 'Artist (optional)';
     };
     drawSeg();
     const create = () => {
-      const s = blankSong({ kind: pick, title: title.value.trim(), artist: artist.value.trim() });
+      const s = blankSong({ ...(pick === 'library' ? suggest.fields() : {}), kind: pick, title: title.value.trim(), artist: artist.value.trim() });
       clearFilters(); // so the new song shows in the sidebar
       songs.push(s);
       closeModal();
@@ -1758,9 +1856,10 @@
     };
     for (const el of [title, artist]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
     openModal('Add song',
-      h('div', { class: 'modal-body cover-form' }, segWrap, h('label', null, 'Title', title), artistField,
-        h('p', { class: 'hint' }, 'You can leave these blank and fill them in later.')),
+      h('div', { class: 'modal-body cover-form' }, segWrap, h('label', null, 'Title', title), artistField, suggest.el,
+        h('p', { class: 'hint' }, 'Pick a match to fill in what\'s known, or type your own. You can leave these blank and fill them in later.')),
       [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: create }, 'Add song')]);
+    modalOnDismiss = suggest.stop;
     setTimeout(() => title.focus(), 0);
   }
 

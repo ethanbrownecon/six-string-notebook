@@ -2,7 +2,7 @@
    App files: network first (so updates show up), cached copy when offline.
    Google Fonts: cached copy first, refreshed in the background.
    Your songs are not stored here; they live in the browser's localStorage. */
-const CACHE = 'ssn-v4';
+const CACHE = 'ssn-v5';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'chords.js', 'starter-songs.js', 'manifest.webmanifest',
   'icons/logo.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'icons/apple-touch-icon.png',
@@ -26,7 +26,10 @@ self.addEventListener('fetch', (e) => {
   if (url.origin === location.origin) {
     e.respondWith(fetch(req)
       .then((res) => {
-        if (res.ok) caches.open(CACHE).then((c) => c.put(req, res.clone()));
+        if (res.ok) {
+          const copy = res.clone(); // clone now: once the page starts reading res, it can't be cloned
+          e.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy)));
+        }
         return res;
       })
       .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html'))));

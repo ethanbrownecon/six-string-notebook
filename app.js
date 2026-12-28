@@ -7,6 +7,8 @@
   const SECTION_NAMES = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Bridge', 'Solo', 'Interlude', 'Breakdown', 'Outro'];
   const TIME_SIGS = ['4/4', '3/4', '2/4', '6/8', '12/8', '5/4', '7/8'];
   const GENRES = ['Alternative Rock', 'Bluegrass', 'Blues', 'Britpop', 'Classic Rock', 'Country', 'Emo', 'Folk', 'Funk', 'Gospel', 'Grunge', 'Indie', 'Jazz', 'Latin', 'Metal', 'Other', 'Pop', 'Punk', 'R&B', 'Reggae', 'Rock', 'Singer-Songwriter', 'Soul'];
+  // How far along a library song is. '' = not marked.
+  const STATUSES = { want: 'Want to learn', learning: 'Learning', known: 'Can play' };
   // What a song plays with while its own tempo or time signature is blank.
   const DEFAULT_BPM = 90;
   const DEFAULT_TIME_SIG = '4/4';
@@ -67,6 +69,8 @@
       id: r.id || uid(),
       title: str(r.title),
       artist: str(r.artist),
+      album: str(r.album),
+      status: Object.keys(STATUSES).includes(r.status) ? r.status : '',
       // 'library' (a song by an artist) or 'mine' (the user's own song). Older saves
       // have no kind: a blank or "you"/"me" artist means the user's own song.
       kind: r.kind === 'mine' || r.kind === 'library' ? r.kind : (/^(|me|you|myself)$/i.test(str(r.artist).trim()) ? 'mine' : 'library'),
@@ -863,13 +867,15 @@
     const artist = $('#filter-artist').value.toLowerCase();
     const genre = $('#filter-genre').value.toLowerCase();
     const guitar = $('#filter-guitar').value;
+    const status = $('#filter-status').value;
     const list = songs
-      .filter((s) => !q || `${s.title} ${s.artist} ${s.genre}`.toLowerCase().includes(q))
+      .filter((s) => !q || `${s.title} ${s.artist} ${s.album} ${s.genre}`.toLowerCase().includes(q))
       .filter((s) => !artist || s.artist.trim().toLowerCase() === artist)
       .filter((s) => !genre || (genre === GENRE_NONE ? !s.genre.trim() : s.genre.trim().toLowerCase() === genre))
+      .filter((s) => !status || s.status === status)
       .filter((s) => !guitar || s.instrument === guitar || s.instrument === 'both')
       .sort((a, b) => (a.title || 'Untitled').localeCompare(b.title || 'Untitled', undefined, { sensitivity: 'base' }));
-    return { list, filtering: !!(q || artist || genre || guitar) };
+    return { list, filtering: !!(q || artist || genre || guitar || status) };
   }
 
   function renderSongList() {
@@ -895,7 +901,7 @@
     const item = (s) => h('li', null,
       h('button', { class: 'song-item kind-' + songKind(s) + (s.id === currentId ? ' active' : ''), type: 'button', onclick: () => { if (s.id !== currentId) view = openView(); selectSong(s.id); } },
         h('span', { class: 'song-title' }, s.title || 'Untitled'),
-        h('span', { class: 'song-sub' }, [s.artist, s.genre].filter(Boolean).join(' · ') || ' ')));
+        h('span', { class: 'song-sub' }, s.status ? h('span', { class: 'status-dot ' + s.status, title: STATUSES[s.status] }) : null, [s.artist, s.genre].filter(Boolean).join(' · ') || ' ')));
     // Two groups: the user's own songs, then the preloaded Song library.
     // Each group folds up; a search always shows its matches.
     const collapsed = prefs.collapsedGroups || {};
@@ -974,7 +980,8 @@
     const song = current();
     if (!song) {
       main.append(h('div', { class: 'empty' }, h('p', null, 'No song selected.'),
-        h('button', { class: 'btn primary', type: 'button', onclick: () => newSong() }, '+ Add song')));
+        h('button', { class: 'btn primary', type: 'button', onclick: () => newSong() }, '+ Add song'),
+        h('button', { class: 'btn', type: 'button', onclick: () => addArtist() }, '+ Add artist')));
       return;
     }
     main.append(renderToolbar(song));
@@ -1167,7 +1174,10 @@
           fitTitle(h('input', { class: 'title-input', value: song.title, placeholder: 'Song title', oninput: (e) => { song.title = e.target.value; fitTitle(e.target); save(); renderSongList(); } })),
           h('div', { class: 'by-line' }, 'by ',
             h('input', { class: 'artist-input', value: song.artist, placeholder: 'artist', oninput: (e) => { song.artist = e.target.value; save(); renderSongList(); } })),
-          kindRow(song)),
+          songKind(song) === 'mine' ? null : h('div', { class: 'album-line' }, 'from ',
+            h('input', { class: 'album-input', value: song.album, placeholder: 'album', 'aria-label': 'Album', oninput: (e) => { song.album = e.target.value; save(); } })),
+          kindRow(song),
+          statusRow(song)),
         null),
       infoBoard(song, true),
       // Lessons and recordings are for learning songs, not for writing your own.
@@ -1575,7 +1585,9 @@
       h('header', { class: 'page-head' },
         h('div', { class: 'page-title' },
           h('h1', { class: 'title-text' }, song.title || 'Untitled'),
-          song.artist ? h('div', { class: 'by-line' }, 'by ', h('span', { class: 'artist-text' }, song.artist)) : null),
+          song.artist ? h('div', { class: 'by-line' }, 'by ', h('span', { class: 'artist-text' }, song.artist)) : null,
+          song.album && songKind(song) !== 'mine' ? h('div', { class: 'album-line' }, `from ${song.album}`) : null,
+          statusRow(song)),
         null),
       infoBoard(song, false),
       transposeNote(song),
@@ -1734,8 +1746,7 @@
     drawSeg();
     const create = () => {
       const s = blankSong({ kind: pick, title: title.value.trim(), artist: artist.value.trim() });
-      // Clear search and filters so the new song shows in the sidebar.
-      for (const id of ['#search', '#filter-artist', '#filter-genre', '#filter-guitar']) $(id).value = '';
+      clearFilters(); // so the new song shows in the sidebar
       songs.push(s);
       closeModal();
       tab = 'songs';
@@ -1749,6 +1760,233 @@
         h('p', { class: 'hint' }, 'You can leave these blank and fill them in later.')),
       [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: create }, 'Add song')]);
     setTimeout(() => title.focus(), 0);
+  }
+
+  function clearFilters() {
+    for (const id of ['#search', '#filter-artist', '#filter-genre', '#filter-guitar', '#filter-status']) $(id).value = '';
+  }
+
+  // ---------- add an artist ----------
+  // Search for an artist, tick albums or single songs, and each becomes a library song
+  // with its title, artist and album. ArtistLookup (artists.js) does the looking up.
+  const ALBUM_GROUPS = [['album', 'Albums'], ['ep', 'EPs and singles'], ['other', 'Live, compilations and more']];
+
+  function addArtist() {
+    const stop = new AbortController();
+    const body = h('div', { class: 'modal-body artist-add' });
+    const foot = h('div', { class: 'artist-foot' });
+    openModal('Add artist', body, foot);
+    modalOnDismiss = () => stop.abort();
+    const lookupError = (e) => (e instanceof TypeError || !navigator.onLine
+      ? "Couldn't reach MusicBrainz. Check that you're online, then try again."
+      : `Couldn't get the song list (${e.message}). Try again in a minute; anything already loaded is kept.`);
+    const SLOW = 'This can take a minute when MusicBrainz is busy.';
+    const credit = () => h('p', { class: 'hint credit' }, 'Song lists come from ', h('a', { href: 'https://musicbrainz.org', target: '_blank', rel: 'noopener noreferrer' }, 'MusicBrainz'), '.');
+
+    // Step 1: find the artist.
+    function searchStep(text = '') {
+      const input = h('input', { class: 'modal-input', placeholder: 'Artist or band', value: text, autocomplete: 'off', 'aria-label': 'Artist or band' });
+      const results = h('div', { class: 'artist-results', 'aria-live': 'polite' });
+      let run = 0;
+      const go = async () => {
+        const q = input.value.trim();
+        if (!q) { input.focus(); return; }
+        const mine = ++run;
+        results.replaceChildren(h('p', { class: 'hint' }, 'Searching… ' + SLOW));
+        try {
+          const list = await ArtistLookup.search(q, stop.signal);
+          if (mine !== run) return;
+          results.replaceChildren(...(list.length
+            ? list.map((a) => h('button', { class: 'artist-result', type: 'button', onclick: () => albumStep(a, input.value) },
+                h('b', null, a.name), a.detail ? h('span', { class: 'hint' }, a.detail) : null))
+            : [h('p', { class: 'hint' }, `No artist called "${q}" found.`)]));
+        } catch (e) {
+          if (mine === run && !stop.signal.aborted) results.replaceChildren(h('p', { class: 'hint' }, lookupError(e)));
+        }
+      };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      body.replaceChildren(
+        h('p', { class: 'hint' }, 'Find an artist, then pick the albums or songs you want to learn.'),
+        h('div', { class: 'artist-search' }, input, h('button', { class: 'btn primary', type: 'button', onclick: go }, 'Search')),
+        results, credit());
+      foot.replaceChildren(h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'));
+      setTimeout(() => input.focus(), 0);
+      if (text) go();
+    }
+
+    // Step 2: pick albums and songs.
+    async function albumStep(artist, searched) {
+      const back = h('button', { class: 'btn ghost', type: 'button', onclick: () => searchStep(searched) }, '← Back');
+      body.replaceChildren(h('p', { class: 'hint' }, `Getting ${artist.name}'s albums… ${SLOW}`));
+      foot.replaceChildren(back);
+      let left = false;
+      back.addEventListener('click', () => { left = true; });
+      let list;
+      try {
+        list = await ArtistLookup.albums(artist.id, stop.signal);
+      } catch (e) {
+        if (left || stop.signal.aborted) return;
+        body.replaceChildren(h('p', { class: 'hint' }, lookupError(e)),
+          h('button', { class: 'btn small', type: 'button', onclick: () => albumStep(artist, searched) }, 'Try again'));
+        return;
+      }
+      if (left || stop.signal.aborted) return;
+      if (!list.length) {
+        body.replaceChildren(h('p', { class: 'hint' }, `MusicBrainz has no albums for ${artist.name}.`), credit());
+        return;
+      }
+
+      const mineKey = ArtistLookup.artistKey(artist.name);
+      const have = new Set(songs.filter((s) => songKind(s) === 'library' && ArtistLookup.artistKey(s.artist) === mineKey).map((s) => ArtistLookup.songKey(s.title)));
+      const owned = (title) => have.has(ArtistLookup.songKey(title));
+      // Before an album's songs are loaded, ticking it means all of them.
+      const rows = list.map((album) => ({ album, titles: null, all: false, picked: new Set(), loading: null }));
+      let busy = false;
+
+      const free = (r) => r.titles.filter((t) => !owned(t));
+      const wanted = (r) => (r.titles ? r.picked.size > 0 : r.all);
+      const load = (r) => {
+        r.loading = r.loading || ArtistLookup.songs(r.album.id, stop.signal).then((titles) => {
+          r.titles = titles;
+          if (r.all) r.picked = new Set(free(r));
+          drawRow(r);
+          drawFoot();
+        }).finally(() => { r.loading = null; });
+        return r.loading;
+      };
+
+      function buildRow(r) {
+        r.box = h('input', { type: 'checkbox', 'aria-label': r.album.title, onchange: () => {
+          r.all = r.box.checked;
+          if (r.titles) r.picked = new Set(r.all ? free(r) : []);
+          drawRow(r); drawFoot();
+        } });
+        r.songs = h('div', { class: 'album-songs', hidden: true });
+        r.toggle = h('button', { class: 'album-toggle', type: 'button', 'aria-expanded': 'false', onclick: async () => {
+          r.songs.hidden = !r.songs.hidden;
+          drawRow(r);
+          if (r.songs.hidden || r.titles) return;
+          r.songs.replaceChildren(h('p', { class: 'hint' }, 'Getting the songs… ' + SLOW));
+          try { await load(r); } catch (e) {
+            if (!stop.signal.aborted) r.songs.replaceChildren(h('p', { class: 'hint' }, lookupError(e)));
+          }
+        } });
+        r.el = h('div', { class: 'album-row' }, h('div', { class: 'album-head' },
+          h('label', { class: 'check' }, r.box, h('span', { class: 'album-title' }, r.album.title), r.album.year ? h('span', { class: 'hint' }, r.album.year) : null), r.toggle), r.songs);
+        drawRow(r);
+        return r.el;
+      }
+
+      function drawRow(r) {
+        r.toggle.textContent = r.songs.hidden ? 'Pick songs ▾' : 'Hide songs ▴';
+        r.toggle.setAttribute('aria-expanded', String(!r.songs.hidden));
+        r.box.disabled = busy || (!!r.titles && !free(r).length);
+        r.box.checked = r.titles ? r.picked.size > 0 && r.picked.size === free(r).length : r.all;
+        r.box.indeterminate = !!r.titles && r.picked.size > 0 && r.picked.size < free(r).length;
+        if (!r.titles) return;
+        r.songs.replaceChildren(...(r.titles.length ? r.titles.map((t) => h('label', { class: 'check album-song' },
+          h('input', { type: 'checkbox', disabled: busy || owned(t), checked: owned(t) || r.picked.has(t), onchange: (e) => {
+            if (e.target.checked) r.picked.add(t); else r.picked.delete(t);
+            r.box.checked = r.picked.size === free(r).length;
+            r.box.indeterminate = r.picked.size > 0 && !r.box.checked;
+            drawFoot();
+          } }), t, owned(t) ? h('span', { class: 'hint' }, 'already added') : null))
+          : [h('p', { class: 'hint' }, 'No songs listed for this one.')]));
+      }
+
+      const status = h('select', { class: 'btn small', value: 'want', 'aria-label': 'Mark the songs as' },
+        Object.entries(STATUSES).map(([k, label]) => h('option', { value: k }, label)), h('option', { value: '' }, 'No status'));
+      const add = h('button', { class: 'btn primary', type: 'button', onclick: addPicked });
+      const note = h('span', { class: 'hint', role: 'status' });
+      function drawFoot() {
+        if (busy) return;
+        const on = rows.filter(wanted);
+        const known = on.every((r) => r.titles);
+        const n = known ? pickedTitles(on).length : 0;
+        add.disabled = !on.length;
+        add.textContent = !on.length ? 'Add songs' : known ? `Add ${n} song${n === 1 ? '' : 's'}` : `Add songs from ${on.length} ${on.length === 1 ? 'release' : 'releases'}`;
+      }
+
+      /** What to add, each song once: albums come first in rows, so a song keeps its album over a single or live set. */
+      function pickedTitles(on) {
+        const seen = new Set(have);
+        const out = [];
+        for (const [g] of ALBUM_GROUPS) {
+          for (const r of on.filter((x) => x.album.group === g)) {
+            for (const title of r.titles.filter((t) => r.picked.has(t))) {
+              const k = ArtistLookup.songKey(title);
+              if (seen.has(k)) continue;
+              seen.add(k);
+              out.push({ title, album: r.album.title });
+            }
+          }
+        }
+        return out;
+      }
+
+      function setBusy(v) {
+        busy = v;
+        for (const r of rows) drawRow(r);
+        add.disabled = status.disabled = v;
+        if (!v) drawFoot();
+      }
+
+      async function addPicked() {
+        const on = rows.filter(wanted);
+        setBusy(true);
+        try {
+          for (const [i, r] of on.entries()) {
+            if (r.titles) continue;
+            note.textContent = `Getting songs: ${i + 1} of ${on.length}… ${SLOW}`;
+            await load(r);
+          }
+        } catch (e) {
+          if (left || stop.signal.aborted) return;
+          setBusy(false);
+          note.textContent = lookupError(e);
+          return;
+        }
+        if (left || stop.signal.aborted) return;
+        note.textContent = '';
+        const added = pickedTitles(on).map((x) => blankSong({ kind: 'library', title: x.title, album: x.album, artist: artist.name, status: status.value }));
+        if (!added.length) {
+          setBusy(false);
+          note.textContent = 'Those songs are already in your library.';
+          return;
+        }
+        songs.push(...added);
+        if (!persist()) { // storage is full: keep what was there before
+          songs = songs.filter((s) => !added.includes(s));
+          setBusy(false);
+          return;
+        }
+        closeModal();
+        showArtist(artist.name);
+        toast(`Added ${added.length} song${added.length === 1 ? '' : 's'} by ${artist.name}`);
+      }
+
+      const groups = ALBUM_GROUPS.map(([g, label]) => {
+        const mine = rows.filter((r) => r.album.group === g);
+        if (!mine.length) return null;
+        const tickAll = h('button', { class: 'btn small ghost', type: 'button', onclick: () => {
+          if (busy) return;
+          const turnOn = !mine.every((r) => r.box.checked || r.box.disabled);
+          for (const r of mine) {
+            r.all = turnOn;
+            if (r.titles) r.picked = new Set(turnOn ? free(r) : []);
+            drawRow(r);
+          }
+          drawFoot();
+        } }, 'Tick all');
+        return h('details', { class: 'album-group', open: g === 'album' || !rows.some((r) => r.album.group === 'album') },
+          h('summary', null, `${label} (${mine.length})`), tickAll, mine.map(buildRow));
+      });
+      body.replaceChildren(h('h3', { class: 'genre-title' }, artist.name), ...groups.filter(Boolean), credit());
+      foot.replaceChildren(back, note, h('span', { class: 'spacer' }), h('label', { class: 'hint mark-as' }, 'Mark as ', status), add);
+      drawFoot();
+    }
+
+    searchStep();
   }
 
   function deleteSong(song) {
@@ -2507,6 +2745,7 @@
   const SONG_COLS = [
     ['title', 'Song', (s) => (s.title || 'Untitled').toLowerCase()],
     ['artist', 'Artist', (s) => s.artist.toLowerCase() || '\uffff'],
+    ['status', 'Status', (s) => (s.status ? Object.keys(STATUSES).indexOf(s.status) : 9)],
     ['genre', 'Genre', (s) => s.genre.toLowerCase() || '\uffff'],
     ['key', 'Key', (s) => (s.key ? rootPc(s.key) * 2 + (/m(?!aj)/.test(s.key) ? 1 : 0) : 999)],
     ['bpm', 'Tempo', (s) => (s.bpm == null ? 999 : s.bpm)],
@@ -2547,9 +2786,10 @@
         class: 'th-sort' + (st.by === k ? ' on' : ''), type: 'button',
         onclick: () => { prefs.songsSort = { by: k, dir: st.by === k ? -st.dir : 1 }; savePrefs(); drawSongsTable(); },
       }, label, st.by === k ? (st.dir > 0 ? ' ▴' : ' ▾') : ''))));
-    const body = rows.map((s) => h('tr', { class: 'song-row kind-' + songKind(s), tabindex: 0, onclick: () => openSong(s.id), onkeydown: (e) => { if (e.key === 'Enter') openSong(s.id); } },
+    const body = rows.map((s) => h('tr', { class: 'song-row kind-' + songKind(s), tabindex: 0, onclick: () => openSong(s.id), onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) openSong(s.id); } },
       h('td', { class: 'col-title' }, h('span', { class: 'kind-dot ' + songKind(s) }), s.title || 'Untitled'),
       h('td', { class: 'col-artist' }, s.artist),
+      h('td', { class: 'col-status' }, songKind(s) === 'mine' ? null : statusSelect(s)),
       h('td', { class: 'col-genre' }, s.genre),
       h('td', { class: 'col-key' }, s.key),
       h('td', { class: 'col-bpm' }, s.bpm == null ? '' : String(s.bpm)),
@@ -2560,8 +2800,91 @@
     holder.replaceChildren(rows.length
       ? h('table', { class: 'songs-table' }, h('thead', null, head), h('tbody', null, body))
       : h('p', { class: 'muted' }, filtering ? 'No songs match the search and filters.' : 'No songs here yet.'));
+    drawArtistProgress();
     const count = $('#songs-count');
     if (count) count.textContent = `${rows.length} song${rows.length === 1 ? '' : 's'}` + (filtering ? ' match' : '');
+  }
+
+  // ---------- learning status ----------
+  function setStatus(song, status) {
+    song.status = status;
+    song.updated = Date.now();
+    persist();
+    renderSongList();
+  }
+
+  /** On a song's page: Want to learn / Learning / Can play. Clicking the marked one clears it. */
+  function statusRow(song) {
+    if (songKind(song) === 'mine') return null;
+    const row = h('div', { class: 'status-row', role: 'group', 'aria-label': 'Learning status' });
+    const draw = () => row.replaceChildren(...Object.entries(STATUSES).map(([k, label]) => h('button', {
+      type: 'button', class: 'status-btn ' + k + (song.status === k ? ' on' : ''), 'aria-pressed': String(song.status === k),
+      onclick: () => { setStatus(song, song.status === k ? '' : k); draw(); },
+    }, label)));
+    draw();
+    return row;
+  }
+
+  /** In the Songs table: change the status without opening the song. */
+  function statusSelect(song) {
+    const stop = (e) => e.stopPropagation();
+    const sel = h('select', {
+      class: 'status-select ' + song.status, value: song.status, 'aria-label': `Learning status of ${song.title || 'Untitled'}`,
+      onclick: stop, onkeydown: stop,
+      onchange: () => { setStatus(song, sel.value); sel.className = 'status-select ' + sel.value; drawArtistProgress(); },
+    }, h('option', { value: '' }, '—'), Object.entries(STATUSES).map(([k, label]) => h('option', { value: k }, label)));
+    return sel;
+  }
+
+  /** Library songs by each artist, with how many can be played: [{ name, total, known, learning, marked }] */
+  function artistTotals() {
+    const map = new Map();
+    for (const s of songs) {
+      const key = s.artist.trim().toLowerCase();
+      if (!key || songKind(s) === 'mine') continue;
+      if (!map.has(key)) map.set(key, { name: s.artist.trim(), total: 0, known: 0, learning: 0, marked: 0 });
+      const a = map.get(key);
+      a.total++;
+      if (s.status) a.marked++;
+      if (s.status === 'known') a.known++;
+      if (s.status === 'learning') a.learning++;
+    }
+    return [...map.values()];
+  }
+
+  function progressBar(a) {
+    return h('span', { class: 'progress', 'aria-hidden': 'true' },
+      h('span', { class: 'progress-known', style: `width:${(a.known / a.total) * 100}%` }),
+      h('span', { class: 'progress-learning', style: `width:${(a.learning / a.total) * 100}%` }));
+  }
+
+  const progressText = (a) => `Can play ${a.known} of ${a.total}` + (a.learning ? ` · learning ${a.learning}` : '');
+
+  /** On the Songs page, above the table, while the sidebar filters to one artist. */
+  function drawArtistProgress() {
+    const holder = $('#artist-progress');
+    if (!holder) return;
+    const name = $('#filter-artist').value.trim().toLowerCase();
+    const a = name && artistTotals().find((x) => x.name.toLowerCase() === name);
+    holder.replaceChildren(...(a ? [h('div', { class: 'artist-progress' }, h('b', null, a.name), progressBar(a), h('span', { class: 'hint' }, progressText(a)))] : []));
+  }
+
+  /** The Songs page with only this artist's songs. */
+  function showArtist(name) {
+    clearFilters();
+    renderSongList();
+    const sel = $('#filter-artist');
+    const opt = [...sel.options].find((o) => o.value.trim().toLowerCase() === name.trim().toLowerCase());
+    if (opt) sel.value = opt.value;
+    prefs.songsKind = 'all';
+    savePrefs();
+    renderSongList();
+    setTab('allsongs');
+  }
+
+  function artistCard(a) {
+    return h('button', { class: 'artist-card', type: 'button', onclick: () => showArtist(a.name) },
+      h('span', { class: 'song-card-title' }, a.name), progressBar(a), h('span', { class: 'song-card-artist' }, progressText(a)));
   }
 
   function renderSongsPage() {
@@ -2577,7 +2900,9 @@
     appendAll(page,
       hubHead('Songs', null),
       h('div', { class: 'songs-bar' }, seg, h('span', { id: 'songs-count', class: 'hint' }), h('span', { class: 'spacer' }),
-        h('button', { class: 'btn small ghost', type: 'button', title: 'Open a random song from this list', onclick: pickRandom }, 'Random song')),
+        h('button', { class: 'btn small ghost', type: 'button', title: 'Open a random song from this list', onclick: pickRandom }, 'Random song'),
+        h('button', { class: 'btn small', type: 'button', title: "Add an artist's albums and songs", onclick: () => addArtist() }, '+ Add artist')),
+      h('div', { id: 'artist-progress' }),
       h('div', { id: 'songs-table', class: 'songs-table-wrap' }));
     queueMicrotask(drawSongsTable);
     return page;
@@ -2602,6 +2927,9 @@
       if (!genres.has(g)) genres.set(g, []);
       genres.get(g).push(s);
     }
+    // Artists with several songs where at least one is marked, the ones being learned first.
+    const artists = artistTotals().filter((a) => a.total > 1 && a.marked)
+      .sort((a, b) => b.learning - a.learning || b.known - a.known || a.name.localeCompare(b.name));
     return h('article', { class: 'page hub' },
       hubHead(APP_NAME),
       h('div', { class: 'home-tiles' },
@@ -2611,6 +2939,7 @@
         tile('scales', 'Scales', SCALES.length, 'teal'),
         tile('warmups', 'Warm-ups', WARMUPS.length + 1, 'orange')),
       recent.length ? h('section', { class: 'block' }, boxLabel('Recent', 'orange'), h('div', { class: 'song-cards' }, recent.map(songCard))) : null,
+      artists.length ? h('section', { class: 'block' }, boxLabel('Artists', 'teal'), limitedGrid('home-artists', 'song-cards', artists, artistCard, 8)) : null,
       h('section', { class: 'block' },
         boxLabel('My songs', 'purple'),
         mine.length ? limitedGrid('home-mine', 'song-cards', sortByTitle(mine), songCard, 12) : h('p', { class: 'muted' }, 'Songs you write show up here.')),
@@ -5438,11 +5767,13 @@
     $('#filter-artist').addEventListener('change', onFilter);
     $('#filter-genre').addEventListener('change', onFilter);
     $('#filter-guitar').addEventListener('change', onFilter);
+    $('#filter-status').addEventListener('change', onFilter);
     document.body.append(h('datalist', { id: 'track-roles' }, TRACK_ROLES.map((v) => h('option', { value: v }))));
     for (const [id, values] of Object.entries(DATALISTS)) {
       document.body.append(h('datalist', { id }, values.map((v) => h('option', { value: v }))));
     }
     $('#new-song').addEventListener('click', () => newSong());
+    $('#new-artist').addEventListener('click', () => addArtist());
     $('#settings-btn').addEventListener('click', () => { focusTuning = null; setTab('settings'); });
     const restoreInput = $('#restore-file');
     restoreInput.addEventListener('change', () => { if (restoreInput.files[0]) restoreBackup(restoreInput.files[0]); restoreInput.value = ''; });

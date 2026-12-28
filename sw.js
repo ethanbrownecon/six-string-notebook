@@ -4,7 +4,7 @@
    Your songs are not stored here; they live in the browser's localStorage. */
 const CACHE = 'ssn-v4';
 const SHELL = [
-  './', 'index.html', 'styles.css', 'app.js', 'chords.js', 'starter-songs.js', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'app.js', 'chords.js', 'starter-songs.js', 'artists.js', 'manifest.webmanifest',
   'icons/logo.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'icons/apple-touch-icon.png',
 ];
 

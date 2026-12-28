@@ -41,8 +41,17 @@
           <option value="acoustic">Acoustic</option>
           <option value="electric">Electric</option>
         </select>
+        <select id="filter-status" aria-label="Filter by learning status">
+          <option value="">Any status</option>
+          <option value="want">Want to learn</option>
+          <option value="learning">Learning</option>
+          <option value="known">Can play</option>
+        </select>
       </div>
-      <button id="new-song" class="btn primary" type="button">+ Add song</button>
+      <div class="add-row">
+        <button id="new-song" class="btn primary" type="button">+ Add song</button>
+        <button id="new-artist" class="btn dark" type="button">+ Add artist</button>
+      </div>
       <div id="song-count" class="song-count"></div>
       <ul id="song-list" class="song-list"></ul>
       <div class="sidebar-foot">
@@ -58,6 +67,7 @@
   <datalist id="tuning-names"></datalist>
   <script src="chords.js"></script>
   <script src="starter-songs.js"></script>
+  <script src="artists.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

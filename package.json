@@ -1,0 +1,11 @@
+{
+  "name": "six-string-notebook-tests",
+  "private": true,
+  "description": "Browser tests only. The app itself has no build step and needs none of this.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

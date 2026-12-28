@@ -163,11 +163,27 @@ Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is ma
 | `starter-songs.js` | The 15 Song library presets |
 | `styles.css` | The notebook look |
 | `sw.js`, `manifest.webmanifest` | Offline support and app install |
+| `tests/`, `package.json`, `playwright.config.js` | Browser tests; not part of the app |
 | `vendor/alphatab/` | alphaTab, its music font and its soundfont, for sheet music |
 
 ## Contributing
 
 Ideas, bug reports and pull requests are welcome. Open an issue to say what you'd like to see. To work on the code, run it locally as described above and edit the files directly; there's nothing to compile.
+
+### Running the tests
+
+Browser tests in `tests/` cover saving, backup and restore, and offline use. They need [Node.js](https://nodejs.org), which the app itself doesn't. Set them up once:
+
+```
+npm install
+npx playwright install chromium
+```
+
+Then run them with:
+
+```
+npm test
+```
 
 ## License
 

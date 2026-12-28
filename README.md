@@ -19,6 +19,8 @@ There's no account and nothing to sign up for. Your songs are saved on your own 
 
 **Songs**
 - **Song library and My songs.** The library comes with 15 songs, one from each of 15 genres, so you can start playing right away. Add any song by any artist to the library, and keep your own songwriting in **My songs**.
+- **Add a whole artist.** Search for an artist, tick albums or single songs, and each one is added with its title, artist and album. The rest stays blank for you to fill in.
+- **Learning status.** Mark songs as want to learn, learning or can play, and see your progress with each artist.
 - **Chords you can hear.** Chord diagrams with fret numbers. Click any chord to hear it. Draw your own shape and the app suggests a name for it.
 - **Strumming the way you'd write it.** Type `D DU UDU`, see it as arrows, and play it back with a click track.
 - **Sections and lyrics.** Write chords with `|` between bars, or put them in the lyrics like `[G]Here comes the [C]sun`. The sheet shows the chords above the words.
@@ -53,6 +55,8 @@ The app opens with a short tour the first time. Here's the same tour with pictur
 ### 1. Add a song
 
 Click **+ Add song** in the sidebar. Leave it on **Song library** for a song by another artist, or pick **My own song** for one you're writing. The title and artist are optional. The song opens in **Edit** with everything else blank, so you only fill in what you want.
+
+To add many songs at once, click **+ Add artist**, search for the artist, and tick the albums or songs you want. You need to be online for this. The song lists come from [MusicBrainz](https://musicbrainz.org), so your search is sent there.
 
 ### 2. Fill in the info
 
@@ -127,7 +131,7 @@ You can also just open `index.html` in a browser. Everything works except YouTub
 
 ## Where your songs are saved
 
-Your songs, chords and settings live in your browser's local storage on your device. Nothing is uploaded, and there's no tracking or analytics.
+Your songs, chords and settings live in your browser's local storage on your device. Your songs are never uploaded, and there's no tracking or analytics.
 
 Each browser keeps its own copy, so songs you add in Chrome won't show up in Safari. Tabs in the same browser share one copy: you can have the app open in several at once, and song changes made in one show up in the others. Use **Settings → Download backup** to keep a copy or to move your songs somewhere else, and **Restore from file** to load them back. The app also asks the browser to protect its storage from automatic clean-up.
 
@@ -168,6 +172,7 @@ Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is ma
 | `app.js` | The app: songs, views, audio, practice tools, settings |
 | `chords.js` | Chord shapes, chord naming and transposing |
 | `starter-songs.js` | The 15 Song library presets |
+| `artists.js` | Artist and album lookup for **+ Add artist** (MusicBrainz) |
 | `styles.css` | The notebook look |
 | `sw.js`, `manifest.webmanifest` | Offline support and app install |
 | `vendor/alphatab/` | alphaTab, its music font and its soundfont, for sheet music |

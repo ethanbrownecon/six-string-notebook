@@ -1167,3 +1167,59 @@ button.pedal-switch:active { transform: translateY(1px); box-shadow: 0 1px 0 rgb
 .loop-btn.active, .loop-chip.active { background: var(--pink); border-color: var(--pink); color: #fff; }
 .loop-chip { padding: 0 7px; }
 @media print { .yt-practice, .loop-chip { display: none; } }
+
+/* ---------- learning status ---------- */
+.filters { flex-wrap: wrap; }
+.filters select { flex: 1 1 40%; }
+.add-row { display: flex; gap: 6px; }
+.add-row .btn { flex: 1; white-space: nowrap; }
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.status-dot.want { border: 1.5px solid var(--sticky); }
+.status-dot.learning { background: var(--orange); }
+.status-dot.known { background: var(--green); }
+.album-line { font-family: var(--type); font-size: 16px; color: var(--ink-soft); margin: 4px 0 0 60px; display: flex; align-items: baseline; gap: 8px; }
+.album-input { flex: 1; min-width: 0; }
+.status-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 0 60px; }
+.status-btn { font-size: 15px; padding: 2px 12px; border: 1.5px solid rgba(0, 0, 0, .25); border-radius: 999px; background: none; color: var(--ink-soft); }
+.status-btn:hover { border-color: var(--ink); color: var(--ink); }
+.status-btn.on { color: var(--ink); font-weight: 700; }
+.status-btn.want.on { background: var(--sticky); border-color: #c9a93a; }
+.status-btn.learning.on { background: #f8cfa6; border-color: var(--orange); }
+.status-btn.known.on { background: #bfe6d2; border-color: var(--green); }
+.page .status-select { font-size: 15px; border-radius: 6px; padding: 1px 4px; cursor: pointer; color: var(--ink-soft); }
+.page .status-select.want { background: var(--sticky); color: var(--ink); }
+.page .status-select.learning { background: #f8cfa6; color: var(--ink); }
+.page .status-select.known { background: #bfe6d2; color: var(--ink); }
+.progress { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: rgba(0, 0, 0, .1); }
+.progress-known { background: var(--green); }
+.progress-learning { background: var(--orange); }
+.artist-progress { display: flex; align-items: center; gap: 14px; margin: 0 0 14px; flex-wrap: wrap; }
+.artist-progress .progress { flex: 1; min-width: 140px; max-width: 360px; }
+.artist-card {
+  display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 12px 14px;
+  background: rgba(255, 255, 255, .7); border: 1.5px solid rgba(0, 0, 0, .2); border-radius: 10px;
+}
+.artist-card:hover { border-color: var(--ink); background: #fff; }
+
+/* ---------- add artist ---------- */
+.artist-add { display: flex; flex-direction: column; gap: 12px; }
+.artist-add .hint { max-width: none; }
+.artist-search { display: flex; gap: 8px; }
+.artist-search .modal-input { flex: 1; min-width: 0; border: 1.5px solid rgba(0, 0, 0, .25); background: #fff; }
+.artist-results { display: flex; flex-direction: column; gap: 6px; }
+.artist-result { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; text-align: left; padding: 8px 12px; background: rgba(255, 255, 255, .7); border: 1.5px solid rgba(0, 0, 0, .15); border-radius: 8px; }
+.artist-result:hover { border-color: var(--ink); background: #fff; }
+.album-group summary { cursor: pointer; font-weight: 700; }
+.album-row { border-bottom: 1px solid var(--rule); padding: 5px 0; }
+.album-head { display: flex; align-items: center; gap: 10px; }
+.album-head .check { flex: 1; min-width: 0; }
+.artist-add .check { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.album-title { font-weight: 700; }
+.album-toggle { border: 0; background: none; color: var(--blue); font-size: 15px; white-space: nowrap; padding: 2px 4px; }
+.album-songs { padding: 4px 0 6px 26px; }
+.album-song { font-size: 16px; }
+.credit a { color: var(--blue); }
+.artist-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; }
+.artist-foot .mark-as { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 860px) { .album-line, .status-row { margin-left: 20px; } }
+@media print { .status-row { display: none; } }

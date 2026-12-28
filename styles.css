@@ -904,7 +904,7 @@ button.tstring:hover { transform: translateY(-1px); box-shadow: 0 2px 0 rgba(0, 
 /* ---------- community ---------- */
 .community-account { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .community > .btn[hidden] { display: none; }
-.community .community-search { width: 100%; box-sizing: border-box; border: 1.5px solid rgba(0, 0, 0, .25); background: #fff; }
+.community input.community-search, .community input.community-search:focus { width: 100%; box-sizing: border-box; border: 1.5px solid rgba(0, 0, 0, .25); background: #fff; }
 .community-rules { margin-top: 16px; }
 .versions { display: flex; flex-direction: column; margin: 12px 0; }
 .version { display: flex; align-items: flex-start; gap: 14px; padding: 12px 0; border-bottom: 1.5px dashed rgba(0, 0, 0, .15); }

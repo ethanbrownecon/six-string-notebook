@@ -2770,7 +2770,7 @@
           if (d.prefs && typeof d.prefs === 'object') Object.assign(prefs, d.prefs);
         } else {
           mergeById(songs, incoming);
-          for (const k of ['chords', 'progressions', 'tunings', 'warmups', 'pedals']) mergeById(library[k], lib[k]);
+          for (const k of LIBRARY_KINDS) mergeById(library[k], lib[k]);
           library.genres = uniqueSorted([...library.genres, ...lib.genres]);
         }
         if (!current() && songs.length) currentId = songs[0].id;
@@ -2796,6 +2796,61 @@
     window.open(`${SERVER_URL}#transfer=${b64}`, '_blank');
   }
 
+  const LIBRARY_KINDS = ['chords', 'progressions', 'tunings', 'warmups', 'pedals'];
+
+  /** Text that is equal for two items with the same content, whatever their ids and save times. */
+  function contentKey(item) {
+    const ids = new Map();
+    return JSON.stringify({ ...item, id: '' }, (k, v) => {
+      if (k === 'updated' || k === 'migrations') return undefined;
+      // Number ids by first appearance, so a section still has to point at the same pattern and tone.
+      if (v && typeof v === 'string' && ['id', 'patternId', 'toneId', 'syncLinkId'].includes(k)) {
+        if (!ids.has(v)) ids.set(v, ids.size + 1);
+        return ids.get(v);
+      }
+      return v;
+    });
+  }
+
+  /** Tells whether an item is a starter song or progression the user has not changed. */
+  function untouchedChecker() {
+    const starters = [
+      ...(typeof STARTER_SONGS === 'undefined' ? [] : STARTER_SONGS.map(normalizeSong)),
+      ...normalizeLibrary({ progressions: STARTER_PROGRESSIONS }).progressions,
+    ];
+    const keys = new Map(starters.map((x) => [x.id, contentKey(x)]));
+    return (item) => keys.has(item.id) && keys.get(item.id) === contentKey(item);
+  }
+
+  /**
+   * Adds incoming items to list without losing any version. When both sides changed the
+   * same item, the incoming one is added under a new id, with "(moved)" after its name.
+   * Returns a map from incoming ids to the ids they have in list, where those differ.
+   */
+  function mergeKeepingBoth(list, incoming, untouched) {
+    const newIds = new Map();
+    const here = new Map(list.map((x) => [contentKey(x), x.id]));
+    for (const item of incoming) {
+      const key = contentKey(item);
+      if (here.has(key)) { newIds.set(item.id, here.get(key)); continue; }
+      const at = list.findIndex((x) => x.id === item.id);
+      if (at < 0) list.push(item);
+      else if (untouched(list[at])) list[at] = item;
+      else if (!untouched(item)) {
+        const copy = { ...item, id: uid() };
+        // A chord keeps its name, because the name is what says which chord it is.
+        if ('title' in copy) copy.title = `${copy.title || 'Untitled'} (moved)`;
+        else if (!Array.isArray(copy.frets)) copy.name = `${copy.name || 'Untitled'} (moved)`;
+        const copyKey = contentKey(copy);
+        // Moving the same songs twice should not add a second copy.
+        if (here.has(copyKey)) copy.id = here.get(copyKey);
+        else list.push(copy);
+        newIds.set(item.id, copy.id);
+      }
+    }
+    return newIds;
+  }
+
   function receiveTransfer() {
     const m = /^#transfer=(.+)$/.exec(location.hash);
     if (!m) return;
@@ -2803,27 +2858,43 @@
     try {
       const d = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
       const incoming = (d.songs || []).map(normalizeSong);
-      const extra = songs.filter((s) => !isStarter(s) && !incoming.some((x) => x.id === s.id));
+      const lib = d.library ? normalizeLibrary(d.library) : null;
+      const untouched = untouchedChecker();
+      // Whether replacing list with moved would lose something the user made or changed here.
+      const losesWork = (list, moved) => {
+        const keys = new Set(moved.map(contentKey));
+        return list.some((x) => !untouched(x) && !keys.has(contentKey(x)));
+      };
+      const hasOwnWork = losesWork(songs, incoming) || (!!lib && (
+        LIBRARY_KINDS.some((k) => losesWork(library[k], lib[k])) || library.genres.some((g) => !lib.genres.includes(g))));
       const finish = (replace) => {
-        if (replace) songs = incoming;
-        else mergeById(songs, incoming);
-        if (d.library) library = normalizeLibrary(d.library);
+        let openId = d.currentId;
+        if (replace) {
+          songs = incoming;
+          if (lib) library = lib;
+        } else {
+          openId = mergeKeepingBoth(songs, incoming, untouched).get(openId) || openId;
+          if (lib) {
+            for (const k of LIBRARY_KINDS) mergeKeepingBoth(library[k], lib[k], untouched);
+            library.genres = uniqueSorted([...library.genres, ...lib.genres]);
+          }
+        }
         prefs.seeded = [...new Set([...(prefs.seeded || []), ...(d.seeded || [])])];
         prefs.librarySeeded = true;
         savePrefs();
-        if (d.currentId && songs.some((s) => s.id === d.currentId)) currentId = d.currentId;
+        if (openId && songs.some((s) => s.id === openId)) currentId = openId;
         if (!current() && songs.length) currentId = songs[0].id;
         persist();
         localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
         renderAll();
         setTimeout(() => toast(`Moved ${incoming.length} songs here. Use this window from now on.`), 300);
       };
-      if (!extra.length) finish(true);
+      if (!hasOwnWork) finish(true);
       else {
         // Runs after the first render, so the question shows over the app.
         setTimeout(() => askConfirm({
           title: 'Moving songs',
-          message: `This window already has ${songs.length} songs. Replace them with the ${incoming.length} songs you moved, or keep both sets?`,
+          message: `This window has songs, chords or other work that you did not move. Replace everything here with the ${incoming.length} songs and the saved items you moved, or keep both sets?`,
           ok: 'Replace', cancel: 'Keep both', danger: false,
         }, () => finish(true), () => finish(false)), 0);
       }
@@ -3021,14 +3092,14 @@
 
   /** One list: chords saved in the book plus every chord your songs use. */
   function chordBookEntries() {
-    const byCan = new Map();
-    for (const c of library.chords) byCan.set(canonicalChord(c.name), { name: c.name, saved: c, shape: c, songs: [] });
+    // Every saved shape gets its own card, also when two share a name.
+    const entries = library.chords.map((c) => ({ name: c.name, saved: c, shape: c, songs: [] }));
+    const names = new Set(library.chords.map((c) => canonicalChord(c.name)));
     for (const x of allSongChords()) {
-      const can = canonicalChord(x.name);
-      if (!byCan.has(can)) byCan.set(can, { name: x.name, saved: null, shape: shapeFor(x.song, x.name), songs: [] });
+      if (!names.has(canonicalChord(x.name))) entries.push({ name: x.name, saved: null, shape: shapeFor(x.song, x.name), songs: [] });
     }
-    for (const [, e] of byCan) e.songs = songsUsingChord(e.name);
-    return [...byCan.values()];
+    for (const e of entries) e.songs = songsUsingChord(e.name);
+    return entries;
   }
 
   function renderChordBook() {

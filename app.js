@@ -6,7 +6,10 @@
   const PREFS_KEY = 'songtracker.prefs';
   const SECTION_NAMES = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Bridge', 'Solo', 'Interlude', 'Breakdown', 'Outro'];
   const TIME_SIGS = ['4/4', '3/4', '2/4', '6/8', '12/8', '5/4', '7/8'];
-  const GENRES = ['Alternative Rock', 'Bluegrass', 'Blues', 'Britpop', 'Classic Rock', 'Country', 'Emo', 'Folk', 'Funk', 'Gospel', 'Grunge', 'Indie', 'Jazz', 'Latin', 'Metal', 'Pop', 'Punk', 'R&B', 'Reggae', 'Rock', 'Singer-Songwriter', 'Soul'];
+  const GENRES = ['Alternative Rock', 'Bluegrass', 'Blues', 'Britpop', 'Classic Rock', 'Country', 'Emo', 'Folk', 'Funk', 'Gospel', 'Grunge', 'Indie', 'Jazz', 'Latin', 'Metal', 'Other', 'Pop', 'Punk', 'R&B', 'Reggae', 'Rock', 'Singer-Songwriter', 'Soul'];
+  // What a song plays with while its own tempo or time signature is blank.
+  const DEFAULT_BPM = 90;
+  const DEFAULT_TIME_SIG = '4/4';
   const KEY_NAMES = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
   const STRING_NAMES = ['E', 'A', 'D', 'G', 'B', 'e'];
   const SYMBOL = { D: '↓', U: '↑', x: '✕', '': '' };
@@ -69,11 +72,13 @@
       kind: r.kind === 'mine' || r.kind === 'library' ? r.kind : (/^(|me|you|myself)$/i.test(str(r.artist).trim()) ? 'mine' : 'library'),
       genre: str(r.genre),
       key: str(r.key),
-      capo: num(r.capo, 0),
-      bpm: num(r.bpm, 90),
-      timeSig: TIME_SIGS.includes(r.timeSig) ? r.timeSig : '4/4',
+      // Capo and tempo (null), time signature, tuning and guitar ('') can be left blank. A save
+      // without the field at all is an older one, which gets the usual value.
+      capo: r.capo === null ? null : num(r.capo, 0),
+      bpm: r.bpm === null ? null : num(r.bpm, DEFAULT_BPM),
+      timeSig: r.timeSig === '' || TIME_SIGS.includes(r.timeSig) ? r.timeSig : DEFAULT_TIME_SIG,
       tuning: r.tuning == null ? 'Standard' : str(r.tuning),
-      instrument: ['acoustic', 'electric', 'both'].includes(r.instrument) ? r.instrument : 'acoustic',
+      instrument: ['', 'acoustic', 'electric', 'both'].includes(r.instrument) ? r.instrument : 'acoustic',
       notes: str(r.notes),
       chords: {},
       patterns: [],
@@ -199,7 +204,7 @@
         for (const raw of d.songs) {
           const starter = typeof STARTER_SONGS !== 'undefined' && raw && STARTER_SONGS.find((x) => x.id === raw.id);
           if (!starter) continue;
-          if (!raw.instrument && starter.instrument) raw.instrument = starter.instrument;
+          if (raw.instrument == null && starter.instrument) raw.instrument = starter.instrument;
           if ((!raw.links || !raw.links.length) && starter.links) raw.links = JSON.parse(JSON.stringify(starter.links));
           if (typeof REPLACED_LINKS !== 'undefined') for (const l of raw.links || []) if (l && REPLACED_LINKS[l.url]) l.url = REPLACED_LINKS[l.url];
           // Preset pedalboards, added once to starter tones the user hasn't given pedals of their own.
@@ -487,7 +492,7 @@
     if (!p) return stopPattern();
     const strums = parseStrum(p.text);
     if (!strums.length) return stopPattern();
-    const bpm = Math.max(20, Math.min(400, num(song.bpm, 90)));
+    const bpm = Math.max(20, Math.min(400, num(song.bpm, DEFAULT_BPM)));
     const dur = 60 / bpm / 2; // one character = one eighth note
     const ctx = audio.ctx;
     while (player.next < ctx.currentTime + 0.12) {
@@ -861,7 +866,7 @@
     const list = songs
       .filter((s) => !q || `${s.title} ${s.artist} ${s.genre}`.toLowerCase().includes(q))
       .filter((s) => !artist || s.artist.trim().toLowerCase() === artist)
-      .filter((s) => !genre || (genre === GENRE_OTHER ? !s.genre.trim() : s.genre.trim().toLowerCase() === genre))
+      .filter((s) => !genre || (genre === GENRE_NONE ? !s.genre.trim() : s.genre.trim().toLowerCase() === genre))
       .filter((s) => !guitar || s.instrument === guitar || s.instrument === 'both')
       .sort((a, b) => (a.title || 'Untitled').localeCompare(b.title || 'Untitled', undefined, { sensitivity: 'base' }));
     return { list, filtering: !!(q || artist || genre || guitar) };
@@ -871,11 +876,11 @@
     const artistSel = $('#filter-artist');
     const genreSel = $('#filter-genre');
     fillFilter(artistSel, 'All artists', uniqueSorted(songs.map((s) => s.artist)));
-    // Genre filter: Other (songs with no genre) first, then the genres in use A–Z.
+    // Genre filter: songs with no genre first, then the genres in use A–Z.
     const keepGenre = genreSel.value;
     const usedGenres = uniqueSorted(songs.map((s) => s.genre));
     genreSel.replaceChildren(h('option', { value: '' }, 'All genres'),
-      songs.some((s) => !s.genre.trim()) ? h('option', { value: GENRE_OTHER }, 'Other') : null,
+      songs.some((s) => !s.genre.trim()) ? h('option', { value: GENRE_NONE }, 'No genre') : null,
       ...usedGenres.map((g) => h('option', { value: g }, g)));
     genreSel.value = [...genreSel.options].some((o) => o.value === keepGenre) ? keepGenre : '';
 
@@ -1056,7 +1061,7 @@
       h('div', { class: 'tempo-main' },
         h('button', { class: 'metro-play big' + (metro.timer ? ' on' : ''), type: 'button', title: 'Start or stop the click', onclick: () => (metro.timer ? stopMetro() : startMetro()) }, metro.timer ? '■' : '▶'),
         h('div', { class: 'tempo-num' },
-          h('input', { class: 'metro-bpm info-bpm', type: 'number', min: 20, max: 300, value: metroBpm(), title: "This song's tempo", onchange: (e) => setBpm(num(e.target.value, 100)) }),
+          h('input', { class: 'metro-bpm info-bpm', type: 'number', min: 20, max: 300, value: shownBpm(), placeholder: '—', title: "This song's tempo", onchange: typeBpm }),
           h('span', { class: 'tempo-unit' }, 'bpm'))),
       h('span', { class: 'metro-dots big' }, Array.from({ length: metroBeats() }, (_, i) => h('span', { class: 'metro-dot' + (i === 0 ? ' first' : '') }))),
       h('div', { class: 'tempo-tools' },
@@ -1069,6 +1074,12 @@
     const sigNum = h('div', { class: 'sig-stack' });
     const sigHint = h('div', { class: 'info-hint' });
     const drawSig = () => {
+      if (!song.timeSig) {
+        sigNum.replaceChildren(editable ? '' : '—');
+        countRow.replaceChildren();
+        sigHint.textContent = '';
+        return;
+      }
       const [n, d] = song.timeSig.split('/');
       sigNum.replaceChildren(h('span', null, n), h('span', null, d));
       countRow.replaceChildren(...countFor(song.timeSig).map(([t, strong], i) => h('span', { class: 'count' + (strong ? ' strong' : '') + (i === 0 ? ' one' : '') }, t)));
@@ -1077,15 +1088,19 @@
     drawSig();
     const time = tile('time', 'Time',
       h('div', { class: 'time-main' }, sigNum,
-        editable ? h('select', { class: 'info-select', value: song.timeSig, title: 'Time signature', onchange: (e) => { song.timeSig = e.target.value; save(); drawSig(); refreshBeatDots(); } }, TIME_SIGS.map((t) => h('option', { value: t }, t))) : null),
+        editable ? h('select', { class: 'info-select', value: song.timeSig, title: 'Time signature', onchange: (e) => { song.timeSig = e.target.value; save(); drawSig(); refreshBeatDots(); } }, h('option', { value: '' }, '—'), TIME_SIGS.map((t) => h('option', { value: t }, t))) : null),
       countRow, sigHint);
 
     // tuning
     const tuningBody = h('div', { class: 'tuning-body' });
     const drawTuning = () => {
+      if (!song.tuning.trim()) {
+        tuningBody.replaceChildren(editable ? '' : h('div', { class: 'tuning-name' }, '—'));
+        return;
+      }
       const p = parseTuning(song.tuning);
       if (!p) {
-        tuningBody.replaceChildren(h('div', { class: 'info-hint' }, song.tuning ? `"${song.tuning}" (write six notes to see the strings)` : 'Standard'));
+        tuningBody.replaceChildren(h('div', { class: 'info-hint' }, `"${song.tuning}" (write six notes to see the strings)`));
         return;
       }
       const pills = p.map((x, i) => h('button', { class: 'tstring' + (x !== STANDARD_TUNING[i] ? ' changed' : ''), type: 'button', title: `Play string ${6 - i}`, onclick: () => playString(p, i) }, PREFERRED_NAMES[x]));
@@ -1095,7 +1110,7 @@
     };
     drawTuning();
     const tuning = tile('tuning', 'Tuning',
-      editable ? h('input', { class: 'info-input', list: 'tuning-names', value: song.tuning, placeholder: 'Standard', oninput: (e) => { song.tuning = e.target.value; save(); drawTuning(); } }) : null,
+      editable ? h('input', { class: 'info-input', list: 'tuning-names', value: song.tuning, placeholder: 'e.g. Standard', oninput: (e) => { song.tuning = e.target.value; save(); drawTuning(); } }) : null,
       tuningBody,
       h('button', { class: 'sticky-link small', type: 'button', title: 'See this tuning and other songs in it', onclick: () => goToTuning(song) }, 'tuner & more ↗'));
 
@@ -1107,15 +1122,15 @@
       const shapes = song.key && song.capo > 0 ? transposeChord(song.key.trim().split(/\s+/)[0], -song.capo) : '';
       capoText.textContent = song.capo > 0
         ? `Capo on fret ${song.capo}.` + (shapes && shapes !== song.key ? ` Play ${shapes} shapes to sound in ${song.key}.` : '')
-        : 'No capo.';
+        : song.capo == null ? '' : 'No capo.';
     };
     drawCapo();
     const capo = tile('capo', 'Capo & key',
       h('div', { class: 'capo-main' },
         h('div', { class: 'key-big' }, h('span', { class: 'info-k' }, 'key'),
-          editable ? h('input', { class: 'info-input key-in', list: 'key-names', value: song.key, placeholder: 'E', oninput: (e) => { song.key = e.target.value; save(); renderSongList(); drawCapo(); } }) : h('b', null, song.key || '—')),
+          editable ? h('input', { class: 'info-input key-in', list: 'key-names', value: song.key, placeholder: '—', oninput: (e) => { song.key = e.target.value; save(); renderSongList(); drawCapo(); } }) : h('b', null, song.key || '—')),
         h('div', { class: 'key-big' }, h('span', { class: 'info-k' }, 'capo'),
-          editable ? h('input', { class: 'info-input capo-in', type: 'number', min: 0, max: 12, value: song.capo, oninput: (e) => { song.capo = Math.max(0, Math.min(12, num(e.target.value, 0))); save(); drawCapo(); } }) : h('b', null, song.capo > 0 ? String(song.capo) : '—'))),
+          editable ? h('input', { class: 'info-input capo-in', type: 'number', min: 0, max: 12, value: song.capo, placeholder: '—', oninput: (e) => { song.capo = e.target.value.trim() === '' ? null : Math.max(0, Math.min(12, num(e.target.value, 0))); save(); drawCapo(); } }) : h('b', null, song.capo > 0 ? String(song.capo) : '—'))),
       capoPic, capoText,
       h('button', { class: 'sticky-link small', type: 'button', title: 'See the scales for this key on the neck', onclick: () => goToScale(song) }, 'scales for this key ↗'));
 
@@ -1123,12 +1138,12 @@
     const meta = h('div', { class: 'info-meta' },
       h('span', { class: 'info-k' }, 'guitar'),
       editable
-        ? h('select', { class: 'info-select', value: song.instrument, onchange: (e) => { song.instrument = e.target.value; save(); renderSongList(); renderTonesCard(song); } }, Object.entries(GUITAR_TYPES).map(([v, label]) => h('option', { value: v }, label)))
-        : h('b', null, GUITAR_TYPES[song.instrument]),
+        ? h('select', { class: 'info-select', value: song.instrument, onchange: (e) => { song.instrument = e.target.value; save(); renderSongList(); renderTonesCard(song); } }, h('option', { value: '' }, '—'), Object.entries(GUITAR_TYPES).map(([v, label]) => h('option', { value: v }, label)))
+        : h('b', null, GUITAR_TYPES[song.instrument] || '—'),
       h('span', { class: 'info-k' }, 'genre'),
       editable
         ? genreSelect(song)
-        : h('b', null, song.genre || 'Other'));
+        : h('b', null, song.genre || '—'));
 
     return h('section', { class: 'info-board' },
       h('div', { class: 'sticky-title' }, 'INFO'),
@@ -1251,6 +1266,8 @@
   function addPattern(song) {
     const p = { id: uid(), name: `Pattern ${song.patterns.length + 1}`, text: '' };
     song.patterns.push(p);
+    // Sections written before the song had any pattern use the first one.
+    if (song.patterns.length === 1) for (const s of song.sections) s.patternId = s.patternId || p.id;
     save();
     renderPatternsCard(song);
     refreshPatternSelects(song);
@@ -1410,7 +1427,7 @@
   // ---------- playing a section ----------
   /** Eighth notes in one bar of the song's time signature (6/8 -> 6, 4/4 -> 8). */
   function eighthsPerBar(song) {
-    const [n, d] = (song.timeSig || '4/4').split('/').map(Number);
+    const [n, d] = (song.timeSig || DEFAULT_TIME_SIG).split('/').map(Number);
     return Math.max(2, d === 8 ? n : n * 2);
   }
 
@@ -1426,7 +1443,7 @@
     const steps = p ? parseStrum(p.text).map((v) => (v === 'x' ? '' : v)) : [];
     const text = transposeFor(song, sectionChordText(s), shift);
     playProgression(text, barsEl, btn, {
-      bpm: Math.max(30, Math.min(260, num(song.bpm, 90))),
+      bpm: Math.max(30, Math.min(260, num(song.bpm, DEFAULT_BPM))),
       eighths: eighthsPerBar(song),
       steps: steps.some(Boolean) ? steps : null,
       strum: 'beats',
@@ -1644,7 +1661,7 @@
   }
 
   // ---------- genres ----------
-  const GENRE_OTHER = '__other';
+  const GENRE_NONE = '__none';
   const CUSTOM_GENRE = '__custom';
 
   /** Built-in, user-added and in-use genres, A–Z. */
@@ -1652,12 +1669,12 @@
     return uniqueSorted([...GENRES, ...library.genres, ...songs.map((s) => s.genre)]);
   }
 
-  /** Genre picker: Other (no genre) on top, genres A–Z, then "+ Custom genre…". */
+  /** Genre picker: blank on top, genres A–Z, then "+ Custom genre…". */
   function genreSelect(song) {
     const sel = h('select', { class: 'info-select genre-select', 'aria-label': 'Genre' });
     const fill = () => {
       sel.replaceChildren(
-        h('option', { value: '' }, 'Other'),
+        h('option', { value: '' }, '—'),
         ...allGenres().map((g) => h('option', { value: g }, g)),
         h('option', { value: CUSTOM_GENRE }, '+ Custom genre…'));
       sel.value = song.genre.trim();
@@ -1698,27 +1715,24 @@
     setTimeout(() => input.focus(), 0);
   }
 
+  /** A new song with only the given fields; everything else is blank until the user adds it. */
   function blankSong(fields) {
-    const s = normalizeSong(Object.assign({ title: '', patterns: [{ name: 'Strum', text: '' }] }, fields));
-    s.sections.push({ id: uid(), name: 'Verse', progression: '', patternId: s.patterns[0].id, repeat: 1, lyrics: '' });
-    return s;
+    return normalizeSong(Object.assign({ capo: null, bpm: null, timeSig: '', tuning: '', instrument: '' }, fields));
   }
 
   /** Adds a song: to the Song library (default) or as the user's own song. */
   function newSong(kind = 'library') {
     let pick = kind;
-    const title = h('input', { class: 'modal-input', placeholder: 'Song title', autocomplete: 'off' });
-    const artist = h('input', { class: 'modal-input', placeholder: 'Artist', autocomplete: 'off' });
+    const title = h('input', { class: 'modal-input', placeholder: 'Song title (optional)', autocomplete: 'off' });
+    const artist = h('input', { class: 'modal-input', placeholder: 'Artist (optional)', autocomplete: 'off' });
     const artistField = h('label', null, 'Artist', artist);
-    const msg = h('p', { class: 'hint' });
     const segWrap = h('div');
     const drawSeg = () => {
       segWrap.replaceChildren(kindSeg(pick, (k) => { pick = k; drawSeg(); }));
-      artist.placeholder = pick === 'mine' ? 'You or your band (optional)' : 'Artist';
+      artist.placeholder = pick === 'mine' ? 'You or your band (optional)' : 'Artist (optional)';
     };
     drawSeg();
     const create = () => {
-      if (!title.value.trim()) { msg.textContent = 'Add the song title.'; title.focus(); return; }
       const s = blankSong({ kind: pick, title: title.value.trim(), artist: artist.value.trim() });
       // Clear search and filters so the new song shows in the sidebar.
       for (const id of ['#search', '#filter-artist', '#filter-genre', '#filter-guitar']) $(id).value = '';
@@ -1731,7 +1745,8 @@
     };
     for (const el of [title, artist]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
     openModal('Add song',
-      h('div', { class: 'modal-body cover-form' }, segWrap, h('label', null, 'Title', title), artistField, msg),
+      h('div', { class: 'modal-body cover-form' }, segWrap, h('label', null, 'Title', title), artistField,
+        h('p', { class: 'hint' }, 'You can leave these blank and fill them in later.')),
       [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: create }, 'Add song')]);
     setTimeout(() => title.focus(), 0);
   }
@@ -1850,12 +1865,28 @@
 
   function metroBpm() {
     const s = metroSong();
-    return Math.max(20, Math.min(300, num(s ? s.bpm : prefs.hubBpm, 100)));
+    return Math.max(20, Math.min(300, s ? num(s.bpm, DEFAULT_BPM) : num(prefs.hubBpm, 100)));
+  }
+
+  /** What a tempo box shows: nothing when the song has no tempo yet. */
+  function shownBpm() {
+    const s = metroSong();
+    return s && s.bpm == null ? '' : metroBpm();
+  }
+
+  /** A tempo typed into a tempo box. Clearing the box clears the song's tempo. */
+  function typeBpm(e) {
+    const s = metroSong();
+    if (s && !e.target.value.trim()) {
+      s.bpm = null;
+      save();
+      syncBpmInputs(null);
+    } else setBpm(num(e.target.value, metroBpm()));
   }
 
   function metroBeats() {
     const s = metroSong();
-    if (!s) return 4;
+    if (!s || !s.timeSig) return 4;
     const [n, d] = s.timeSig.split('/').map(Number);
     return d === 8 && n % 3 === 0 && n > 3 ? n / 3 : n;
   }
@@ -1875,7 +1906,7 @@
 
   function syncBpmInputs(except) {
     document.querySelectorAll('.metro-bpm').forEach((el) => {
-      if (el !== except) el.value = metroBpm();
+      if (el !== except) el.value = shownBpm();
     });
   }
 
@@ -1944,8 +1975,8 @@
         onclick: () => (metro.timer ? stopMetro() : startMetro()),
       }, metro.timer ? '■' : '▶'),
       h('input', {
-        class: 'metro-bpm', type: 'number', min: 20, max: 300, value: metroBpm(),
-        title: song ? "This song's tempo" : 'Tempo', onchange: (e) => setBpm(num(e.target.value, 100)),
+        class: 'metro-bpm', type: 'number', min: 20, max: 300, value: shownBpm(), placeholder: '—',
+        title: song ? "This song's tempo" : 'Tempo', onchange: typeBpm,
       }),
       h('span', { class: 'tool-label' }, 'bpm'),
       h('span', { class: 'metro-dots' }, Array.from({ length: metroBeats() }, (_, i) => h('span', { class: 'metro-dot' + (i === 0 ? ' first' : '') }))),
@@ -2478,9 +2509,9 @@
     ['artist', 'Artist', (s) => s.artist.toLowerCase() || '\uffff'],
     ['genre', 'Genre', (s) => s.genre.toLowerCase() || '\uffff'],
     ['key', 'Key', (s) => (s.key ? rootPc(s.key) * 2 + (/m(?!aj)/.test(s.key) ? 1 : 0) : 999)],
-    ['bpm', 'Tempo', (s) => s.bpm],
-    ['tuning', 'Tuning', (s) => (s.tuning || 'Standard').toLowerCase()],
-    ['capo', 'Capo', (s) => s.capo],
+    ['bpm', 'Tempo', (s) => (s.bpm == null ? 999 : s.bpm)],
+    ['tuning', 'Tuning', (s) => s.tuning.toLowerCase() || '\uffff'],
+    ['capo', 'Capo', (s) => s.capo || 0],
     ['parts', 'Parts', (s) => s.tracks.length],
     ['updated', 'Edited', (s) => -s.updated],
   ];
@@ -2519,10 +2550,10 @@
     const body = rows.map((s) => h('tr', { class: 'song-row kind-' + songKind(s), tabindex: 0, onclick: () => openSong(s.id), onkeydown: (e) => { if (e.key === 'Enter') openSong(s.id); } },
       h('td', { class: 'col-title' }, h('span', { class: 'kind-dot ' + songKind(s) }), s.title || 'Untitled'),
       h('td', { class: 'col-artist' }, s.artist),
-      h('td', { class: 'col-genre' }, s.genre || 'Other'),
+      h('td', { class: 'col-genre' }, s.genre),
       h('td', { class: 'col-key' }, s.key),
-      h('td', { class: 'col-bpm' }, String(s.bpm)),
-      h('td', { class: 'col-tuning' }, s.tuning || 'Standard'),
+      h('td', { class: 'col-bpm' }, s.bpm == null ? '' : String(s.bpm)),
+      h('td', { class: 'col-tuning' }, s.tuning),
       h('td', { class: 'col-capo' }, s.capo ? String(s.capo) : ''),
       h('td', { class: 'col-parts' }, s.tracks.length ? String(s.tracks.length + 1) : ''),
       h('td', { class: 'col-updated' }, agoText(s.updated))));
@@ -2940,6 +2971,7 @@
     const byNotes = new Map();
     for (const t of list) if (!byNotes.has(t.notes.join())) byNotes.set(t.notes.join(), t);
     for (const s of songs) {
+      if (!s.tuning.trim()) continue; // tuning left blank
       const pcs = parseTuning(s.tuning);
       if (pcs) {
         let t = byNotes.get(pcs.join());
@@ -4689,7 +4721,7 @@
     const card = $('#tones-card');
     if (!card) return;
     card.innerHTML = '';
-    const kinds = song.instrument === 'both' ? ['acoustic', 'electric'] : [defaultToneKind(song)];
+    const kinds = song.instrument === 'both' || !song.instrument ? ['acoustic', 'electric'] : [defaultToneKind(song)];
     const addSel = h('select', {
       class: 'btn small',
       onchange: (e) => {
@@ -4930,10 +4962,10 @@
   }
 
   function texHeader(song, name) {
-    const [beats, unit] = (song.timeSig || '4/4').split('/');
+    const [beats, unit] = (song.timeSig || DEFAULT_TIME_SIG).split('/');
     return [
       `\\title "${(song.title || 'Untitled').replace(/"/g, "'")}"`,
-      `\\tempo ${Math.round(num(song.bpm, 90))}`,
+      `\\tempo ${Math.round(num(song.bpm, DEFAULT_BPM))}`,
       `\\track "${(name || 'Guitar').replace(/"/g, "'")}"`,
       `\\tuning (${texTuning(song)})`,
       song.capo > 0 ? `\\capo ${song.capo}` : null,
@@ -4947,7 +4979,7 @@
 
   /** Turns tab notes into alphaTex: eighth notes, a bar line every bar of the song's time signature. */
   function tabToTex(song, name, parts) {
-    const [beats, unit] = (song.timeSig || '4/4').split('/').map(Number);
+    const [beats, unit] = (song.timeSig || DEFAULT_TIME_SIG).split('/').map(Number);
     const perBar = Math.max(1, Math.round(beats * 8 / (unit || 4)));
     const lines = [texHeader(song, name)];
     for (const p of parts) {

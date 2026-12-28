@@ -900,6 +900,24 @@ button.tstring:hover { transform: translateY(-1px); box-shadow: 0 2px 0 rgba(0, 
 .share-title { font-family: var(--script); font-weight: 700; font-size: 32px; line-height: 1.1; }
 .share-preview { max-height: 44vh; overflow-y: auto; margin-top: 10px; }
 .share-preview h3 { margin: 10px 0 4px; }
+
+/* ---------- community ---------- */
+.community-account { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.community > .btn[hidden] { display: none; }
+.community .community-search { width: 100%; box-sizing: border-box; border: 1.5px solid rgba(0, 0, 0, .25); background: #fff; }
+.community-rules { margin-top: 16px; }
+.versions { display: flex; flex-direction: column; margin: 12px 0; }
+.version { display: flex; align-items: flex-start; gap: 14px; padding: 12px 0; border-bottom: 1.5px dashed rgba(0, 0, 0, .15); }
+.version-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.version-title { font-family: var(--script); font-weight: 700; font-size: 26px; line-height: 1.1; color: var(--ink); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.version-title:hover { text-decoration: underline; }
+.version-tip { margin: 4px 0; }
+.version-votes, .version-actions { display: flex; flex-direction: column; gap: 6px; }
+.vote { font-family: var(--type); font-size: 14px; min-width: 58px; padding: 3px 8px; border: 1.5px solid var(--ink); border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; }
+.vote.on { background: var(--sticky); }
+.vote:disabled { opacity: .55; cursor: default; }
+.versions-ask { margin: 10px 0; }
+@media print { .versions-ask { display: none; } }
 .modal-input { font: inherit; font-size: 20px; padding: 6px 10px; border: 1.5px solid rgba(0, 0, 0, .25); border-radius: 8px; background: #fff; color: var(--ink); }
 .modal-input:focus { outline: none; border-color: var(--blue); }
 

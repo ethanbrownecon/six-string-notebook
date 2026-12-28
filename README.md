@@ -42,6 +42,8 @@ There's no account and nothing to sign up for. Your songs are saved on your own 
 **Your data**
 - Saves automatically as you type.
 - Back up to a file and restore it, on this computer or another one.
+- **Share a song.** Press **Share** on any song to copy a link or download a small file. Whoever opens it sees the song first, then picks whether to add it. The song travels inside the link, so nothing is uploaded. Lyrics go along only with songs marked as your own.
+- **Community** (when the copy of the app has one set up). Publish your chords for a song, find other players' versions, and vote for the ones that work. Only chords are published: no lyrics, tabs, notes or links. Songs are uploaded only when you press **Publish**.
 - Works offline once it's loaded, and installs like an app.
 
 ## A quick tour
@@ -129,6 +131,8 @@ Your songs, chords and settings live in your browser's local storage on your dev
 
 Each browser keeps its own copy, so songs you add in Chrome won't show up in Safari. Use **Settings → Download backup** to keep a copy or to move your songs somewhere else, and **Restore from file** to load them back. The app also asks the browser to protect its storage from automatic clean-up.
 
+The one exception is the Community: songs you press **Publish** on are stored in its online database, without lyrics, tabs, notes or links.
+
 ## About the Song library
 
 The 15 preset songs are a starting point, not transcriptions. Their chord charts are simplified so you can play along, and they don't include lyrics or note-for-note tabs. Most link to the recording on Spotify and to a free YouTube lesson by its creator, and every song has one-click searches for more. You can edit or delete any of them, and **Settings** can add back any you delete.
@@ -158,6 +162,9 @@ Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is ma
 | File | What it holds |
 | --- | --- |
 | `index.html` | The page shell and sidebar |
+| `share.js` | Packs a song into a link or file, and reads it back |
+| `community.js`, `community-config.js` | Players' versions and votes, and where they are stored |
+| `supabase/schema.sql` | The Community database and its rules ([set-up](docs/community-setup.md)) |
 | `app.js` | The app: songs, views, audio, practice tools, settings |
 | `chords.js` | Chord shapes, chord naming and transposing |
 | `starter-songs.js` | The 15 Song library presets |

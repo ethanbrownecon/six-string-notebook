@@ -6,6 +6,7 @@ const CACHE = 'ssn-v4';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'chords.js', 'starter-songs.js', 'manifest.webmanifest',
   'icons/logo.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'icons/apple-touch-icon.png',
+  'share.js', 'community-config.js', 'community.js',
 ];
 
 self.addEventListener('install', (e) => {

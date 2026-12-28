@@ -1320,6 +1320,7 @@
           statusRow(song)),
         null),
       infoBoard(song, true),
+      chartOffer(song),
       // Lessons and recordings are for learning songs, not for writing your own.
       songKind(song) === 'mine' ? null : h('section', { id: 'links-card', class: 'block' }),
       h('section', { id: 'tones-card', class: 'block' }),
@@ -1730,6 +1731,7 @@
           statusRow(song)),
         null),
       infoBoard(song, false),
+      chartOffer(song),
       transposeNote(song),
       versionsButton(song),
       song.sections.length
@@ -1873,6 +1875,102 @@
     return normalizeSong(Object.assign({ capo: null, bpm: null, timeSig: '', tuning: '', instrument: '' }, fields));
   }
 
+  /**
+   * Suggestions under the Add song boxes. Songs that come with chords show at once; other songs
+   * follow after a short pause in typing. Picking one fills in the boxes and remembers what else is
+   * known (album, chords, key, tempo) for fields(). Typing something else forgets it again.
+   */
+  function songSuggestions(title, artist) {
+    const list = h('div', { class: 'suggest-list', role: 'group', 'aria-label': 'Matching songs' });
+    const note = h('div', { class: 'suggest-note', role: 'status' });
+    const el = h('div', { class: 'suggest' }, note, list);
+    const MAX = 6;
+    let on = true, chosen = null, charts = [], timer, search = new AbortController(), online = [];
+    const idOf = (x) => ArtistLookup.songKey(x.title) + '|' + ArtistLookup.artistKey(x.artist);
+    const typed = () => ({ title: title.value.trim(), artist: artist.value.trim() });
+    loadChartSongs().then((c) => { charts = c; if (!chosen) draw(); }).catch(() => {});
+
+    function local(t) {
+      const q = chartKey(t.title), who = ArtistLookup.artistKey(t.artist);
+      return charts.filter((c) => c.key.startsWith(q) && (!who || [...c.artists].some((a) => a.startsWith(who))))
+        .map((c) => ({ title: c.title, artist: c.artist, album: '', chart: c }));
+    }
+
+    function draw() {
+      const t = typed();
+      if (!on || chosen || t.title.length < 2) { list.replaceChildren(); return; }
+      const q = chartKey(t.title), who = ArtistLookup.artistKey(t.artist);
+      const starts = (x) => chartKey(x.title).startsWith(q);
+      // Covers and remixes are rarely what someone wants to learn; chart songs often are.
+      const score = (x) => (chartKey(x.title) === q ? 2 : 0) + (x.chart ? 3 : 0)
+        + (who && ArtistLookup.artistKey(x.artist).startsWith(who) ? 4 : 0)
+        - (/\b(cover|remix|karaoke|tribute|collage|live)\b/i.test(x.title) ? 4 : 0);
+      const found = online.map((x) => ({ ...x, chart: findChart(charts, x.title, x.artist) }));
+      // The online result comes first for a song in both, because it knows the album.
+      let all = [...found, ...local(t).filter((c) => !found.some((x) => x.chart === c.chart))];
+      if (all.some(starts)) all = all.filter(starts);
+      const seen = new Set();
+      all = all.sort((a, b) => score(b) - score(a)).filter((x) => !seen.has(idOf(x)) && seen.add(idOf(x))).slice(0, MAX);
+      const have = new Set(songs.filter((s) => songKind(s) === 'library').map(idOf));
+      // Keep the focused suggestion focused when more results arrive.
+      const at = [...list.children].indexOf(document.activeElement);
+      list.replaceChildren(...all.map((x) => h('button', { class: 'artist-result', type: 'button', onclick: () => choose(x) },
+        h('b', null, x.title), h('span', { class: 'hint' }, [x.artist, x.album].filter(Boolean).join(' · ')),
+        x.chart ? h('span', { class: 'chip' }, 'has chords') : null,
+        have.has(idOf(x)) ? h('span', { class: 'chip' }, 'already added') : null)));
+      if (at >= 0 && list.children.length) list.children[Math.min(at, list.children.length - 1)].focus();
+    }
+
+    function choose(x) {
+      search.abort();
+      clearTimeout(timer);
+      chosen = x;
+      title.value = x.title;
+      artist.value = x.artist;
+      list.replaceChildren();
+      const parts = [x.album && `album (${x.album})`, x.chart && 'chords, key and tempo'].filter(Boolean);
+      note.textContent = parts.length ? `Also fills in: ${parts.join('; ')}. You can change anything later.` : '';
+      title.focus();
+    }
+
+    function typing() {
+      if (chosen && idOf(typed()) !== idOf(chosen)) { chosen = null; note.textContent = ''; }
+      search.abort();
+      clearTimeout(timer);
+      online = [];
+      draw();
+      const t = typed();
+      if (!on || chosen || t.title.length < 3) return;
+      search = new AbortController();
+      const { signal } = search;
+      timer = setTimeout(async () => {
+        try {
+          const found = await ArtistLookup.findSongs(t.title, t.artist, signal);
+          if (signal.aborted) return;
+          online = found;
+          draw();
+        } catch (e) { /* offline or busy: typing your own always works */ }
+      }, 350);
+    }
+
+    for (const box of [title, artist]) {
+      box.addEventListener('input', typing);
+      box.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' && list.firstChild) { e.preventDefault(); list.firstChild.focus(); } });
+    }
+    list.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const cur = document.activeElement;
+      (e.key === 'ArrowDown' ? cur.nextSibling || cur : cur.previousSibling || title).focus();
+    });
+    return {
+      el,
+      enable: (v) => { on = v; el.hidden = !v; typing(); },
+      stop: () => { search.abort(); clearTimeout(timer); },
+      fields: () => (chosen ? { album: chosen.album, ...(chosen.chart ? chartFields(chosen.chart) : {}) } : {}),
+    };
+  }
+
   /** Adds a song: to the Song library (default) or as the user's own song. */
   function newSong(kind = 'library') {
     let pick = kind;
@@ -1880,13 +1978,15 @@
     const artist = h('input', { class: 'modal-input', placeholder: 'Artist (optional)', autocomplete: 'off' });
     const artistField = h('label', null, 'Artist', artist);
     const segWrap = h('div');
+    const suggest = songSuggestions(title, artist);
     const drawSeg = () => {
       segWrap.replaceChildren(kindSeg(pick, (k) => { pick = k; drawSeg(); }));
+      suggest.enable(pick === 'library'); // nothing to look up for the user's own songs
       artist.placeholder = pick === 'mine' ? 'You or your band (optional)' : 'Artist (optional)';
     };
     drawSeg();
     const create = () => {
-      const s = blankSong({ kind: pick, title: title.value.trim(), artist: artist.value.trim() });
+      const s = blankSong({ ...(pick === 'library' ? suggest.fields() : {}), kind: pick, title: title.value.trim(), artist: artist.value.trim() });
       clearFilters(); // so the new song shows in the sidebar
       songs.push(s);
       closeModal();
@@ -1897,14 +1997,69 @@
     };
     for (const el of [title, artist]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
     openModal('Add song',
-      h('div', { class: 'modal-body cover-form' }, segWrap, h('label', null, 'Title', title), artistField,
-        h('p', { class: 'hint' }, 'You can leave these blank and fill them in later.')),
+      h('div', { class: 'modal-body cover-form' }, segWrap, h('label', null, 'Title', title), artistField, suggest.el,
+        h('p', { class: 'hint' }, 'Pick a match to fill in what\'s known, or type your own. You can leave these blank and fill them in later.')),
       [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: create }, 'Add song')]);
+    modalOnDismiss = suggest.stop;
     setTimeout(() => title.focus(), 0);
   }
 
   function clearFilters() {
     for (const id of ['#search', '#filter-artist', '#filter-genre', '#filter-guitar', '#filter-status']) $(id).value = '';
+  }
+
+  // ---------- ready-made chords ----------
+  // chart-songs.js holds simplified chords for 739 US chart songs from 1958 to 1991. It is only
+  // loaded when something needs it.
+  const CHART_NOTE = 'Chords simplified from the McGill Billboard project. The tempo is measured from the recording.';
+  /** Titles in the set often lack the first word: "Hard Days Night" for "A Hard Day's Night". */
+  const chartKey = (title) => ArtistLookup.songKey(title.replace(/^(a|an|the)\s+/i, ''));
+  let chartSongs = null; // a promise for [{ title, artist, find(), fields() }]
+
+  function loadChartSongs() {
+    chartSongs = chartSongs || new Promise((resolve, reject) => {
+      const el = h('script', { src: 'chart-songs.js', onload: resolve, onerror: () => { el.remove(); reject(new Error('Could not load the chords')); } });
+      document.head.append(el);
+    }).then(() => CHART_SONGS.map((row) => ({
+      row, title: row[0], artist: row[1].replace(/,(?=\S)/g, ', '),
+      key: chartKey(row[0]),
+      // "Roberta Flack,Donny Hathaway" matches the pair and each of them.
+      artists: new Set([row[1], ...row[1].split(',')].map(ArtistLookup.artistKey)),
+    })));
+    chartSongs.catch(() => { chartSongs = null; });
+    return chartSongs;
+  }
+
+  const findChart = (charts, title, artist) => {
+    const key = chartKey(title), who = ArtistLookup.artistKey(artist);
+    return who ? charts.find((c) => c.key === key && c.artists.has(who)) : undefined;
+  };
+
+  /** The song fields a chart fills in. */
+  function chartFields(chart) {
+    const [, , key, bpm, timeSig, sections] = chart.row;
+    return { key, bpm, timeSig, tuning: 'Standard', notes: CHART_NOTE, sections: sections.map(([name, progression, repeat]) => ({ name, progression, repeat })) };
+  }
+
+  /** On a song with no chords yet: offers the ready-made ones when there are some. Returns an empty box at first. */
+  function chartOffer(song) {
+    const box = h('div', { class: 'chart-offer', hidden: true });
+    if (songKind(song) === 'mine' || !song.title || !song.artist || song.sections.some((s) => s.progression.trim() || s.lyrics.trim())) return box;
+    loadChartSongs().then((charts) => {
+      const chart = findChart(charts, song.title, song.artist);
+      if (!chart) return;
+      box.hidden = false;
+      box.append(h('span', null, 'Ready-made chords are available for this song.'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => {
+          const f = chartFields(chart);
+          // Only blanks are filled in; what the user wrote stays.
+          for (const k of ['key', 'bpm', 'timeSig', 'tuning', 'notes']) if (song[k] == null || song[k] === '') song[k] = f[k];
+          song.sections = normalizeSong({ sections: f.sections }).sections;
+          save();
+          renderAll();
+        } }, 'Fill in chords'));
+    }).catch(() => {});
+    return box;
   }
 
   // ---------- add an artist ----------
@@ -1950,10 +2105,64 @@
         h('p', { class: 'hint' }, 'Find an artist, then pick the albums or songs you want to learn.'),
         h('div', { class: 'artist-search' }, input, h('button', { class: 'btn primary', type: 'button', onclick: go }, 'Search')),
         results, credit());
-      foot.replaceChildren(h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'));
+      foot.replaceChildren(h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'), h('span', { class: 'spacer' }),
+        h('button', { class: 'btn', type: 'button', title: 'Chart songs from 1958 to 1991 that come with chords', onclick: () => chartStep() }, 'Browse songs with chords'));
       setTimeout(() => input.focus(), 0);
       if (text) go();
     }
+
+    // Or: pick from the songs that come with chords.
+    async function chartStep() {
+      const back = h('button', { class: 'btn ghost', type: 'button', onclick: () => searchStep() }, '← Back');
+      body.replaceChildren(h('p', { class: 'hint' }, 'Getting the songs…'));
+      foot.replaceChildren(back);
+      let charts;
+      try { charts = await loadChartSongs(); } catch (e) {
+        body.replaceChildren(h('p', { class: 'hint' }, `${e.message}. Check that you're online, then try again.`));
+        return;
+      }
+      if (stop.signal.aborted || !back.isConnected) return;
+      const library = songs.filter((s) => songKind(s) === 'library');
+      const owned = new Set(library.map((s) => findChart(charts, s.title, s.artist)).filter(Boolean));
+      const picked = new Set();
+      const LIMIT = 60;
+      const input = h('input', { class: 'modal-input', placeholder: 'Song or artist', autocomplete: 'off', 'aria-label': 'Song or artist', oninput: () => draw() });
+      const results = h('div', { class: 'chart-list' });
+      const status = statusPick();
+      const add = h('button', { class: 'btn primary', type: 'button', onclick: () => {
+        const added = [...picked].map((c) => blankSong({ kind: 'library', title: c.title, artist: c.artist, status: status.value, ...chartFields(c) }));
+        songs.push(...added);
+        if (!persist()) { songs = songs.filter((s) => !added.includes(s)); return; }
+        closeModal();
+        if (new Set(added.map((s) => s.artist)).size === 1) showArtist(added[0].artist);
+        else { clearFilters(); renderSongList(); setTab('allsongs'); }
+        toast(`Added ${added.length} song${added.length === 1 ? '' : 's'} with chords`);
+      } });
+      const drawAdd = () => {
+        add.disabled = !picked.size;
+        add.textContent = picked.size ? `Add ${picked.size} song${picked.size === 1 ? '' : 's'}` : 'Add songs';
+      };
+      const draw = () => {
+        const q = input.value.trim().toLowerCase();
+        const found = charts.filter((c) => !q || `${c.title} ${c.artist}`.toLowerCase().includes(q));
+        results.replaceChildren(...found.slice(0, LIMIT).map((c) => h('label', { class: 'check album-song' },
+          h('input', { type: 'checkbox', disabled: owned.has(c), checked: owned.has(c) || picked.has(c), onchange: (e) => { if (e.target.checked) picked.add(c); else picked.delete(c); drawAdd(); } }),
+          h('span', null, c.title), h('span', { class: 'hint' }, owned.has(c) ? `${c.artist} · already added` : c.artist))),
+          found.length > LIMIT ? h('p', { class: 'hint' }, `And ${found.length - LIMIT} more. Type to narrow the list.`) : '',
+          found.length ? '' : h('p', { class: 'hint' }, 'No songs with chords match that.'));
+      };
+      body.replaceChildren(
+        h('p', { class: 'hint' }, `${charts.length} US chart songs from 1958 to 1991, with chords, sections, key and tempo.`),
+        input, results,
+        h('p', { class: 'hint credit' }, 'Chords are simplified from the ', h('a', { href: 'https://ddmal.music.mcgill.ca/research/The_McGill_Billboard_Project_(Chord_Analysis_Dataset)', target: '_blank', rel: 'noopener noreferrer' }, 'McGill Billboard project'), '.'));
+      foot.replaceChildren(back, h('span', { class: 'spacer' }), h('label', { class: 'hint mark-as' }, 'Mark as ', status), add);
+      draw();
+      drawAdd();
+      input.focus();
+    }
+
+    const statusPick = () => h('select', { class: 'btn small', value: 'want', 'aria-label': 'Mark the songs as' },
+      Object.entries(STATUSES).map(([k, label]) => h('option', { value: k }, label)), h('option', { value: '' }, 'No status'));
 
     // Step 2: pick albums and songs.
     async function albumStep(artist, searched) {
@@ -1980,6 +2189,9 @@
       const mineKey = ArtistLookup.artistKey(artist.name);
       const have = new Set(songs.filter((s) => songKind(s) === 'library' && ArtistLookup.artistKey(s.artist) === mineKey).map((s) => ArtistLookup.songKey(s.title)));
       const owned = (title) => have.has(ArtistLookup.songKey(title));
+      // Songs that come with chords. Without the file, songs are added blank.
+      const charts = await loadChartSongs().catch(() => []);
+      if (left || stop.signal.aborted) return;
       // Before an album's songs are loaded, ticking it means all of them.
       const rows = list.map((album) => ({ album, titles: null, all: false, picked: new Set(), loading: null }));
       let busy = false;
@@ -2031,12 +2243,11 @@
             r.box.checked = r.picked.size === free(r).length;
             r.box.indeterminate = r.picked.size > 0 && !r.box.checked;
             drawFoot();
-          } }), t, owned(t) ? h('span', { class: 'hint' }, 'already added') : null))
+          } }), t, owned(t) ? h('span', { class: 'hint' }, 'already added') : findChart(charts, t, artist.name) ? h('span', { class: 'chip' }, 'has chords') : null))
           : [h('p', { class: 'hint' }, 'No songs listed for this one.')]));
       }
 
-      const status = h('select', { class: 'btn small', value: 'want', 'aria-label': 'Mark the songs as' },
-        Object.entries(STATUSES).map(([k, label]) => h('option', { value: k }, label)), h('option', { value: '' }, 'No status'));
+      const status = statusPick();
       const add = h('button', { class: 'btn primary', type: 'button', onclick: addPicked });
       const note = h('span', { class: 'hint', role: 'status' });
       function drawFoot() {
@@ -2089,7 +2300,12 @@
         }
         if (left || stop.signal.aborted) return;
         note.textContent = '';
-        const added = pickedTitles(on).map((x) => blankSong({ kind: 'library', title: x.title, album: x.album, artist: artist.name, status: status.value }));
+        let withChords = 0;
+        const added = pickedTitles(on).map((x) => {
+          const chart = findChart(charts, x.title, artist.name);
+          if (chart) withChords++;
+          return blankSong({ kind: 'library', title: x.title, album: x.album, artist: artist.name, status: status.value, ...(chart ? chartFields(chart) : {}) });
+        });
         if (!added.length) {
           setBusy(false);
           note.textContent = 'Those songs are already in your library.';
@@ -2103,7 +2319,7 @@
         }
         closeModal();
         showArtist(artist.name);
-        toast(`Added ${added.length} song${added.length === 1 ? '' : 's'} by ${artist.name}`);
+        toast(`Added ${added.length} song${added.length === 1 ? '' : 's'} by ${artist.name}` + (withChords ? `, ${withChords} with chords` : ''));
       }
 
       const groups = ALBUM_GROUPS.map(([g, label]) => {

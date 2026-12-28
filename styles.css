@@ -1223,3 +1223,15 @@ button.pedal-switch:active { transform: translateY(1px); box-shadow: 0 1px 0 rgb
 .artist-foot .mark-as { display: flex; align-items: center; gap: 6px; }
 @media (max-width: 860px) { .album-line, .status-row { margin-left: 20px; } }
 @media print { .status-row { display: none; } }
+
+/* ---------- ready-made chords ---------- */
+.chart-offer:not([hidden]) { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; padding: 8px 14px; border: 1.5px dashed var(--green); border-radius: 8px; background: rgba(255, 255, 255, .6); }
+.chart-list { max-height: 46vh; overflow-y: auto; }
+.artist-add > .modal-input { border: 1.5px solid rgba(0, 0, 0, .25); background: #fff; }
+@media print { .chart-offer { display: none !important; } }
+
+/* ---------- song suggestions ---------- */
+.suggest-list { display: flex; flex-direction: column; gap: 4px; }
+.suggest .artist-result { padding: 5px 12px; }
+.suggest .hint { max-width: none; }
+.suggest-note { font-family: var(--type); font-size: 14px; color: var(--green); }

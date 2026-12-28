@@ -52,7 +52,7 @@ The app opens with a short tour the first time. Here's the same tour with pictur
 
 ### 1. Add a song
 
-Click **+ Add song** in the sidebar. Leave it on **Song library** for a song by another artist, or pick **My own song** for one you're writing. The song opens in **Edit**.
+Click **+ Add song** in the sidebar. Leave it on **Song library** for a song by another artist, or pick **My own song** for one you're writing. The title and artist are optional. The song opens in **Edit** with everything else blank, so you only fill in what you want.
 
 ### 2. Fill in the info
 

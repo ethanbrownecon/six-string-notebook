@@ -51,6 +51,17 @@ test('a deleted song comes back with Undo, and Back never leads to it', async ({
   await expect(chorusChords(app)).toHaveValue('G | D | Em | C');
 });
 
+test('the sheet of a blank song leads to where chords are written', async ({ app }) => {
+  await addSong(app, 'Porch Song');
+  await page(app, 'Sheet').click();
+  await expect(app.getByText('Nothing to play yet')).toBeVisible();
+  await page(app, 'Add chords').click();
+  await addChorus(app, 'G | D | Em | C');
+  await page(app, 'Sheet').click();
+  await expect(app.getByText('Nothing to play yet')).toHaveCount(0);
+  await expect(app.locator('.sheet-section')).toHaveCount(1);
+});
+
 test('shortcuts work, but not while typing', async ({ app }) => {
   await app.keyboard.press('/');
   await expect(app.locator('#search')).toBeFocused();

@@ -18,7 +18,7 @@
 
   const LIBRARY_KEY = 'songtracker.library';
   const SERVER_URL = 'http://localhost:8765/';
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
   const APP_NAME = 'Six String Notebook';
   const REPO_URL = 'https://github.com/ethanbrownecon/six-string-notebook';
   const TAB_TITLES = { home: 'Home', songs: 'Songs', allsongs: 'Songs', chords: 'Chord Book', progressions: 'Progressions', tunings: 'Tunings', scales: 'Scales', warmups: 'Warm-ups', theory: 'Theory', tone: 'Tone', community: 'Community', settings: 'Settings' };
@@ -1124,6 +1124,13 @@
     }
   }
 
+  let songListTimer;
+  /** While typing: a long list is not drawn again for every letter. */
+  function renderSongListSoon() {
+    clearTimeout(songListTimer);
+    songListTimer = setTimeout(renderSongList, 150);
+  }
+
   // ---------- rendering: main ----------
   function renderAll() {
     renderSongList();
@@ -1417,8 +1424,10 @@
         return;
       }
       const pills = p.map((x, i) => h('button', { class: 'tstring' + (x !== STANDARD_TUNING[i] ? ' changed' : ''), type: 'button', title: `Play string ${6 - i}`, onclick: () => playString(p, i) }, PREFERRED_NAMES[x]));
+      const name = tuningNameFor(p) || tuningLabel(p);
       tuningBody.replaceChildren(
-        h('div', { class: 'tuning-name' }, tuningNameFor(p) || tuningLabel(p), playButton((btn) => playTuning(p, pills, btn), 'Play each string, then all together')),
+        // In Edit the name is already in the box above.
+        h('div', { class: 'tuning-name' }, editable && name.toLowerCase() === song.tuning.trim().toLowerCase() ? null : name, playButton((btn) => playTuning(p, pills, btn), 'Play each string, then all together')),
         h('div', { class: 'tuning-strings' }, pills));
     };
     drawTuning();
@@ -1441,7 +1450,7 @@
     const capo = tile('capo', 'Capo & key',
       h('div', { class: 'capo-main' },
         h('div', { class: 'key-big' }, h('span', { class: 'info-k' }, 'key'),
-          editable ? h('input', { class: 'info-input key-in', list: 'key-names', value: song.key, placeholder: '—', oninput: (e) => { song.key = e.target.value; save(); renderSongList(); drawCapo(); } }) : h('b', null, song.key || '—')),
+          editable ? h('input', { class: 'info-input key-in', list: 'key-names', value: song.key, placeholder: '—', oninput: (e) => { song.key = e.target.value; save(); drawCapo(); } }) : h('b', null, song.key || '—')),
         h('div', { class: 'key-big' }, h('span', { class: 'info-k' }, 'capo'),
           editable ? h('input', { class: 'info-input capo-in', type: 'number', min: 0, max: 12, value: song.capo, placeholder: '—', oninput: (e) => { song.capo = e.target.value.trim() === '' ? null : Math.max(0, Math.min(12, num(e.target.value, 0))); save(); drawCapo(); } }) : h('b', null, song.capo > 0 ? String(song.capo) : '—'))),
       capoPic, capoText,
@@ -1477,9 +1486,9 @@
     appendAll(page, 
       h('header', { class: 'page-head' },
         h('div', { class: 'page-title' },
-          fitTitle(h('input', { class: 'title-input', value: song.title, placeholder: 'Song title', oninput: (e) => { song.title = e.target.value; fitTitle(e.target); save(); renderSongList(); } })),
+          fitTitle(h('input', { class: 'title-input', value: song.title, placeholder: 'Song title', oninput: (e) => { song.title = e.target.value; fitTitle(e.target); save(); renderSongListSoon(); } })),
           h('div', { class: 'by-line' }, 'by ',
-            h('input', { class: 'artist-input', value: song.artist, placeholder: 'artist', oninput: (e) => { song.artist = e.target.value; save(); renderSongList(); } })),
+            h('input', { class: 'artist-input', value: song.artist, placeholder: 'artist', oninput: (e) => { song.artist = e.target.value; save(); renderSongListSoon(); } })),
           songKind(song) === 'mine' ? null : h('div', { class: 'album-line' }, 'from ',
             h('input', { class: 'album-input', value: song.album, placeholder: 'album', 'aria-label': 'Album', oninput: (e) => { song.album = e.target.value; save(); } })),
           kindRow(song),
@@ -1924,12 +1933,18 @@
         : null,
       song.tracks.length ? trackBar(song, false) : null,
       cur ? renderTrackView(song, cur, false) : null,
+      !cur && !names.length && !patterns.length && !song.sections.some((s) => s.progression.trim() || s.lyrics.trim())
+        ? h('section', { class: 'block blank-sheet' },
+            h('p', { class: 'blank-title' }, 'Nothing to play yet'),
+            h('p', { class: 'muted' }, 'Write some chords and they show up here, ready to play.'),
+            h('button', { class: 'btn primary', type: 'button', onclick: () => { view = 'edit'; renderMain(); scrollToEl($('#sections-card')); } }, 'Add chords'))
+        : null,
       !cur && names.length ? h('section', { class: 'block' }, boxLabel('Chords', 'green'), h('div', { class: 'chord-grid' }, names.map((n) => chordTile(song, n, false)))) : null,
       !cur && patterns.length
         ? h('section', { class: 'block' }, boxLabel('Strumming', 'blue'),
             patterns.map((p) => h('div', { class: 'pattern sheet-pattern' }, h('div', { class: 'sheet-pattern-name' }, p.name || 'Pattern'), arrowRow(p.text))))
         : null,
-      !cur && song.sections.length
+      !cur && song.sections.some((s) => s.progression.trim() || s.lyrics.trim())
         ? h('section', { class: 'block' }, boxLabel('Song', 'pink'),
             song.sections.map((s) => {
               const p = song.patterns.find((x) => x.id === s.patternId);
@@ -5629,9 +5644,11 @@
         h('span', { class: 'spacer' }),
         iconBtn('✎', 'Edit', false, () => { if (tuningPlay.btn === playBtn) stopTuningPlay(); editingWarmups.set(w.id, { ...w }); redraw(); }),
         iconBtn('✕', 'Delete', false, () => askConfirm({ title: 'Delete warm-up?', message: `Delete "${w.name || 'this warm-up'}"?` }, () => {
+          const at = library.warmups.indexOf(w);
           library.warmups = library.warmups.filter((x) => x !== w);
           saveLibrary();
-          renderMain();
+          renderInPlace();
+          offerUndo('the warm-up', () => library.warmups, w, at, libraryChanged);
         }))),
       w.tip ? h('p', { class: 'warmup-tip' }, w.tip) : null,
       tabHolder,

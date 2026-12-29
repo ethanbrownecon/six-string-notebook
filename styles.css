@@ -1230,7 +1230,7 @@ button.pedal-switch:active { transform: translateY(1px); box-shadow: 0 1px 0 rgb
 
 /* ---------- finishing touches ----------
    Shared by the whole app, so they come last. */
-html { color-scheme: light; }
+html { color-scheme: light; accent-color: var(--ink); }
 .sidebar, .toolbar, .topbar { color-scheme: dark; }
 button, select, a, summary { -webkit-tap-highlight-color: transparent; }
 button, .btn, .song-card, .home-tile, .song-item, .tabs button, .root-btn, .note-btn {
@@ -1279,9 +1279,19 @@ select.btn, .page select.btn, .mini-select, .page .mini-select {
 .sidebar-foot #help-btn { flex: 0 0 34px; }
 .sidebar-foot .btn.active { background: var(--paper); color: var(--ink); border-color: var(--paper); }
 
-/* song toolbar */
+/* song toolbar: when there is no room for every button, some move into a ⋯ menu */
 .song-actions, .song-menu { display: flex; gap: 10px; }
 .btn.song-more { display: none; }
+/* The song's INFO note has the metronome too, so it goes first. */
+@media screen and (max-width: 1070px) { .back-btn ~ .metro { display: none; } }
+@media screen and (max-width: 380px) { .toolbar .transpose button { padding: 4px 6px; } .toolbar .seg:not(.transpose) button { padding: 4px 8px; } }
+@media screen and (max-width: 1270px) {
+  .song-actions { position: relative; margin-left: auto; }
+  .btn.song-more { display: inline-flex; min-width: 40px; min-height: 32px; font-size: 18px; line-height: 1; }
+  .song-menu { display: none; position: absolute; top: calc(100% + 6px); right: 0; flex-direction: column; min-width: 170px; padding: 8px; background: var(--desk-2); border: 1px solid #55555e; border-radius: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+  .song-actions.open .song-menu { display: flex; }
+  .song-menu .btn { justify-content: flex-start; padding: 10px 12px; font-size: 15px; border-color: transparent; }
+}
 .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .empty .btn { border-color: #55555e; color: var(--desk-text); }
 .empty .btn.primary { background: var(--sticky); color: var(--ink); }
@@ -1317,6 +1327,11 @@ button.structure-item:hover { background: var(--sticky); }
 .metro-bpm::-webkit-inner-spin-button, .speed-bpm::-webkit-inner-spin-button { appearance: none; margin: 0; }
 
 /* dialogs */
+.modal-foot { justify-content: flex-end; }
+.modal .modal-input { border: 1.5px solid rgba(0, 0, 0, .25); background: #fff; }
+.blank-sheet { text-align: center; padding: 26px 0; }
+.blank-title { margin: 0; font-family: var(--script); font-weight: 700; font-size: 32px; }
+.section-name { width: 172px; }
 .modal-backdrop { animation: fade .15s ease-out; }
 .modal { animation: rise .18s ease-out; overscroll-behavior: contain; }
 @keyframes fade { from { opacity: 0; } }
@@ -1333,7 +1348,7 @@ kbd {
 }
 
 /* ---------- small screens: a top bar, and the sidebar as a menu ---------- */
-@media (max-width: 860px) {
+@media screen and (max-width: 860px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .topbar {
     display: flex; align-items: center; gap: 4px; padding: calc(6px + env(safe-area-inset-top)) 8px 6px;
@@ -1360,18 +1375,13 @@ kbd {
   .toolbar { gap: 8px; padding: 8px 10px; }
   .hub-crumb, .toolbar .spacer { display: none; }
   .toolbar .metro .btn { padding: 4px 8px; }
-  .transpose-label { min-width: 62px; padding: 0; }
-  .toolbar .seg button { min-height: 30px; padding: 4px 11px; }
+  .transpose-label { min-width: 58px; padding: 0; }
+  .toolbar .seg button { min-height: 30px; }
+  .toolbar .seg:not(.transpose) button { padding: 4px 10px; }
   .toolbar #save-status:empty { display: none; }
-  /* The song's INFO note has the metronome too. */
-  .back-btn ~ .metro { display: none; }
   .back-btn .back-word { display: none; }
   .btn.back-btn { min-width: 40px; min-height: 34px; font-size: 17px; }
-  .song-actions { position: relative; margin-left: auto; }
-  .btn.song-more { display: inline-flex; min-width: 40px; min-height: 34px; font-size: 18px; line-height: 1; }
-  .song-menu { display: none; position: absolute; top: calc(100% + 6px); right: 0; flex-direction: column; min-width: 170px; padding: 8px; background: var(--desk-2); border: 1px solid #55555e; border-radius: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
-  .song-actions.open .song-menu { display: flex; }
-  .song-menu .btn { justify-content: flex-start; padding: 10px 12px; font-size: 15px; border-color: transparent; }
+  .btn.song-more { min-height: 34px; }
 
   .page {
     padding: 22px 16px 40px 34px; border-radius: 0; min-height: calc(100dvh - 110px);
@@ -1408,6 +1418,7 @@ kbd {
   .prog-card .section-head .icon-btn { order: 1; }
   .prog-card .section-head > .strum-label, .prog-card .section-head > select { order: 2; }
   .book-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 6px; }
+  .chord-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px 4px; }
   .tuner-top .mini-select { width: 100%; }
   .tuner-top label { max-width: 100%; }
   .modal-backdrop { padding: 10px; }
@@ -1427,3 +1438,22 @@ kbd {
 @media print { .topbar, .menu-backdrop, .toasts { display: none !important; } }
 .count-badge { background: #2f6ca8; }
 .song-group-count { color: var(--desk-text); }
+
+/* ---------- print: a sheet to put on a music stand ---------- */
+@media print {
+  .app { display: block; height: auto; }
+  .page { padding-left: 34px; min-height: 0; }
+  .section-play, .icon-btn, .tab-player, .link-list, .tone-sub:has(.board-wrap), .loop-btn, .transpose-note, .blank-sheet { display: none !important; }
+  .block:has(> .link-list) { display: none; }
+  .block { margin-top: 20px; }
+  .info-grid { grid-template-columns: repeat(4, 1fr); }
+  .info-tile { padding: 0 10px 6px; }
+  .info-board { margin-bottom: 12px; padding: 14px 14px 8px; }
+  .metro-dots.big, .time .info-hint { display: none; }
+  .title-text { font-size: 44px; }
+  .chord-grid { gap: 2px 14px; zoom: .82; }
+  .block:has(> .chord-grid) { break-inside: avoid; }
+  .sheet-section { margin-bottom: 14px; }
+  .box-label, .sheet-section-head, .genre-title { break-after: avoid; }
+  .sheet-notes, .tone-card { break-inside: avoid; }
+}

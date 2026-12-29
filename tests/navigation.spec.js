@@ -110,6 +110,8 @@ test.describe('on a phone', () => {
     await fits('sheet');
     await page(app, 'Edit').click();
     await fits('edit');
+    await app.locator('.title-input').fill('Zombie, live');
+    await expect(app.locator('#page-title')).toHaveText('Zombie, live');
     for (const name of ['Home', 'Songs', 'Chord Book', 'Progressions', 'Tunings', 'Scales', 'Warm-ups', 'Theory', 'Tone', 'Community', 'Settings']) {
       await menu.click();
       await page(app, name).click();

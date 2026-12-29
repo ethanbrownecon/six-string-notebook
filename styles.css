@@ -1284,6 +1284,8 @@ select.btn, .page select.btn, .mini-select, .page .mini-select {
 .btn.song-more { display: none; }
 /* The song's INFO note has the metronome too, so it goes first. */
 @media screen and (max-width: 1070px) { .back-btn ~ .metro { display: none; } }
+/* The smallest phones: everything still fits on one line. */
+@media screen and (max-width: 350px) { .toolbar { gap: 5px !important; padding: 8px 6px !important; } .btn.back-btn, .btn.song-more { min-width: 36px !important; padding: 0 6px; } }
 @media screen and (max-width: 380px) { .toolbar .transpose button { padding: 4px 6px; } .toolbar .seg:not(.transpose) button { padding: 4px 8px; } }
 @media screen and (max-width: 1270px) {
   .song-actions { position: relative; margin-left: auto; }
@@ -1332,6 +1334,7 @@ button.structure-item:hover { background: var(--sticky); }
 .blank-sheet { text-align: center; padding: 26px 0; }
 .blank-title { margin: 0; font-family: var(--script); font-weight: 700; font-size: 32px; }
 .section-name { width: 172px; }
+.prog-name { width: 250px; }
 .modal-backdrop { animation: fade .15s ease-out; }
 .modal { animation: rise .18s ease-out; overscroll-behavior: contain; }
 @keyframes fade { from { opacity: 0; } }
@@ -1435,9 +1438,18 @@ kbd {
   .songs-table .col-status { grid-column: 2; grid-row: 1 / 3; }
   .page select.sort-pick { display: inline-block; font-size: 15px; }
 }
+/* Fingers need more room than a mouse pointer. */
+@media (pointer: coarse) {
+  .btn.small, .page select.btn, .mini-select, .vote, .track-tab, .toolbar .metro .btn { min-height: 32px; }
+  .btn.small { min-width: 34px; }
+  .speed-bpm, .metro-bpm { min-height: 32px; }
+  .linkish, .community-rules a { padding: 6px 0; }
+  input[type="checkbox"] { width: 18px; height: 18px; }
+}
 @media print { .topbar, .menu-backdrop, .toasts { display: none !important; } }
 .count-badge { background: #2f6ca8; }
 .song-group-count { color: var(--desk-text); }
+.song-group-head { min-height: 26px; }
 
 /* ---------- print: a sheet to put on a music stand ---------- */
 @media print {

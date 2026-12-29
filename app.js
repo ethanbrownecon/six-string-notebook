@@ -1125,10 +1125,10 @@
   }
 
   let songListTimer;
-  /** While typing: a long list is not drawn again for every letter. */
+  /** While typing a title or artist: a long list is not drawn again for every letter. */
   function renderSongListSoon() {
     clearTimeout(songListTimer);
-    songListTimer = setTimeout(renderSongList, 150);
+    songListTimer = setTimeout(() => { renderSongList(); writeAddress(); }, 150);
   }
 
   // ---------- rendering: main ----------
@@ -3545,14 +3545,15 @@
   }
 
   async function showVersions(song) {
-    const list = h('div', { class: 'versions' }, h('p', { class: 'muted' }, 'Loading…'));
+    const list = h('div', { class: 'versions' });
     openModal('Players\' versions', h('div', { class: 'modal-body' }, h('p', { class: 'hint' }, `${song.title} by ${song.artist}`), list),
       [h('span', { class: 'spacer' }), h('button', { class: 'btn', type: 'button', onclick: () => publishSong(song) }, 'Publish mine')]);
     const load = async () => {
+      list.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
       try {
         const got = await Community.versionsOf(song.title, song.artist);
         list.replaceChildren(...(got.length ? got.map((v) => versionRow(v, () => showVersions(song))) : [h('p', { class: 'muted' }, 'Nobody has published this song yet.')]));
-      } catch (e) { list.replaceChildren(h('p', { class: 'muted' }, e.message)); }
+      } catch (e) { list.replaceChildren(h('p', { class: 'muted' }, e.message), h('button', { class: 'btn small', type: 'button', onclick: load }, 'Try again')); }
     };
     await load();
   }

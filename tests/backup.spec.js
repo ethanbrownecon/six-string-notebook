@@ -126,3 +126,25 @@ test('moving songs in with "Keep both" keeps both sets of songs and progressions
   expect(kept).toContain('Dm | Gm | A7 | Dm');
   expect(kept).toContain('Bm | F#m | G | A');
 });
+
+test('"Add to mine" keeps both versions of a song changed since the backup, and adds nothing twice', async ({ app }) => {
+  await addSong(app, 'Porch Song');
+  await addChorus(app, 'G | D | Em | C');
+  const file = await downloadBackup(app);
+  await songRow(app, 'Porch Song').click();
+  await app.getByRole('button', { name: 'Edit', exact: true }).click();
+  await chorusChords(app).fill('A | E | D | A');
+
+  for (let i = 0; i < 2; i++) {
+    await chooseBackup(app, file);
+    await app.getByRole('button', { name: 'Add to mine' }).click();
+    await expect(app.getByRole('dialog')).toHaveCount(0);
+  }
+  await app.reload();
+  await expect(songRow(app, 'Porch Song')).toHaveCount(1);
+  await expect(songRow(app, 'Porch Song (from backup)')).toHaveCount(1);
+  await expect(songRow(app, 'Wonderwall')).toHaveCount(1);
+  await songRow(app, 'Porch Song').click();
+  await app.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(chorusChords(app)).toHaveValue('A | E | D | A');
+});

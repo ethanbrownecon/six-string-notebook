@@ -53,3 +53,32 @@ test('saved songs that cannot be read are set aside, not overwritten', async ({ 
     .filter((k) => k.startsWith('songtracker.v1.unreadable-')).map((k) => localStorage.getItem(k)));
   expect(copies).toEqual(['{"songs": [broken']);
 });
+
+test('chords, progressions and tunings saved in two open tabs are all kept', async ({ app, context, server }) => {
+  const second = await context.newPage();
+  await second.goto(server.url);
+  const add = async (page, chords) => {
+    await page.getByRole('button', { name: 'Progressions', exact: true }).click();
+    await page.getByRole('button', { name: '+ Add progression' }).click();
+    await page.locator('[data-prog] .progression').first().fill(chords);
+  };
+  await add(app, 'Bm | F#m | G | A');
+  await second.getByRole('button', { name: 'Tunings', exact: true }).click();
+  await second.getByPlaceholder(/^Name, e\.g\./).fill('Tab two tuning');
+  await second.getByPlaceholder(/^Six notes/).fill('C G C G B E');
+  await second.getByRole('button', { name: '+ Add', exact: true }).click();
+  await add(second, 'Dm | Gm | A7 | Dm');
+
+  // What each tab removes stays removed.
+  await app.locator('[data-prog="prog-50s"]').getByRole('button', { name: 'Delete progression' }).click();
+  await app.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+
+  await second.reload();
+  await second.getByRole('button', { name: 'Progressions', exact: true }).click();
+  const texts = await second.locator('[data-prog] .progression').evaluateAll((els) => els.map((el) => el.value));
+  expect(texts).toContain('Bm | F#m | G | A');
+  expect(texts).toContain('Dm | Gm | A7 | Dm');
+  await expect(second.locator('[data-prog="prog-50s"]')).toHaveCount(0);
+  await second.getByRole('button', { name: 'Tunings', exact: true }).click();
+  await expect(second.getByRole('heading', { name: 'Tab two tuning' })).toBeVisible();
+});

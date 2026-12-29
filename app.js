@@ -59,6 +59,8 @@
       el.append(c.nodeType ? c : document.createTextNode(String(c)));
     }
     if (deferredValue !== undefined) el.value = deferredValue;
+    // A button that shows only a symbol is read out by its title.
+    if (tag === 'button' && el.title && !el.hasAttribute('aria-label') && !/\p{L}/u.test(el.textContent)) el.setAttribute('aria-label', el.title);
     return el;
   }
 
@@ -170,17 +172,9 @@
     };
   }
 
-  function mergeById(list, incoming) {
-    for (const item of incoming) {
-      const i = list.findIndex((x) => x.id === item.id);
-      if (i >= 0) list[i] = item;
-      else list.push(item);
-    }
-  }
-
   function saveLibrary() {
     try {
-      localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
+      writeLibrary();
       flashSaved();
     } catch (e) {
       toast('Could not save: ' + e.message);
@@ -267,15 +261,24 @@
       Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
     } catch (e) { /* ignore */ }
     try {
-      library = normalizeLibrary(JSON.parse(localStorage.getItem(LIBRARY_KEY) || 'null'));
+      const stored = localStorage.getItem(LIBRARY_KEY);
+      library = normalizeLibrary(JSON.parse(stored || 'null'));
+      syncedLibrary = stored;
     } catch (e) {
       console.error('Could not read library', e);
+      // Keep the unreadable data so the next save does not destroy it.
+      try {
+        const raw = localStorage.getItem(LIBRARY_KEY);
+        if (raw) localStorage.setItem(LIBRARY_KEY + '.unreadable-' + Date.now(), raw);
+      } catch (e2) { /* storage full or blocked */ }
+      loadProblem = loadProblem || 'Your saved chords and progressions could not be read. A copy was kept in storage.';
     }
     if (!prefs.librarySeeded) {
-      mergeById(library.progressions, normalizeLibrary({ progressions: STARTER_PROGRESSIONS }).progressions);
+      const have = new Set(library.progressions.map((p) => p.id));
+      library.progressions.push(...normalizeLibrary({ progressions: STARTER_PROGRESSIONS }).progressions.filter((p) => !have.has(p.id)));
       prefs.librarySeeded = true;
       savePrefs();
-      localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
+      try { writeLibrary(); } catch (e) { /* storage full: the next save reports it */ }
     }
     const firstRun = !songs.length;
     seedStarterSongs();
@@ -418,6 +421,37 @@
     renderSongList();
     const openChanged = before !== JSON.stringify(merged.find((s) => s.id === currentId));
     if (tab === 'songs' ? openChanged : ['home', 'allsongs', 'settings'].includes(tab)) refreshSoon();
+  }
+
+  // The library (chords, progressions, tunings, warm-ups, pedals, genres) is saved as one item
+  // too, so it is merged the same way.
+  let syncedLibrary = null;
+
+  /** Brings in what other tabs saved to the library since this tab last read or wrote it. */
+  function pullLibrary() {
+    const raw = localStorage.getItem(LIBRARY_KEY);
+    if (raw === null || raw === syncedLibrary) return;
+    const parse = (text) => {
+      try { return JSON.parse(JSON.stringify(normalizeLibrary(JSON.parse(text)))); } catch (e) { return null; }
+    };
+    const theirs = raw && parse(raw);
+    if (!theirs) return;
+    const base = parse(syncedLibrary) || normalizeLibrary(null);
+    const mine = JSON.parse(JSON.stringify(library));
+    syncedLibrary = raw;
+    for (const k of LIBRARY_KINDS) patchList(library[k], mergeLists(base[k], mine[k], theirs[k]));
+    // Genres are plain names: keep each one unless either side removed it.
+    library.genres = [...new Set([...mine.genres, ...theirs.genres])]
+      .filter((g) => !base.genres.includes(g) || (mine.genres.includes(g) && theirs.genres.includes(g)));
+    if (!sameData(library, mine) && ['home', 'chords', 'progressions', 'tunings', 'warmups', 'tone'].includes(tab)) refreshSoon();
+  }
+
+  /** Writes the library, together with anything other tabs saved. Throws when storage is full. */
+  function writeLibrary() {
+    pullLibrary();
+    const raw = JSON.stringify(library);
+    if (raw !== localStorage.getItem(LIBRARY_KEY)) localStorage.setItem(LIBRARY_KEY, raw);
+    syncedLibrary = raw;
   }
 
   let refreshTimer;
@@ -3393,8 +3427,9 @@
           library = lib;
           if (d.prefs && typeof d.prefs === 'object') Object.assign(prefs, d.prefs);
         } else {
-          mergeById(songs, incoming);
-          for (const k of LIBRARY_KINDS) mergeById(library[k], lib[k]);
+          const untouched = untouchedChecker();
+          mergeKeepingBoth(songs, incoming, untouched, 'from backup');
+          for (const k of LIBRARY_KINDS) mergeKeepingBoth(library[k], lib[k], untouched, 'from backup');
           library.genres = uniqueSorted([...library.genres, ...lib.genres]);
         }
         if (!current() && songs.length) currentId = songs[0].id;
@@ -3448,23 +3483,28 @@
 
   /**
    * Adds incoming items to list without losing any version. When both sides changed the
-   * same item, the incoming one is added under a new id, with "(moved)" after its name.
+   * same item, the incoming one is added under a new id, with the tag after its name.
    * Returns a map from incoming ids to the ids they have in list, where those differ.
    */
-  function mergeKeepingBoth(list, incoming, untouched) {
+  function mergeKeepingBoth(list, incoming, untouched, tag = 'moved') {
     const newIds = new Map();
     const here = new Map(list.map((x) => [contentKey(x), x.id]));
     for (const item of incoming) {
       const key = contentKey(item);
       if (here.has(key)) { newIds.set(item.id, here.get(key)); continue; }
       const at = list.findIndex((x) => x.id === item.id);
+      // The same song with only another learning status is not a second version of it.
+      if (at >= 0 && 'status' in item && contentKey({ ...item, status: '' }) === contentKey({ ...list[at], status: '' })) {
+        if (!list[at].status) list[at].status = item.status;
+        continue;
+      }
       if (at < 0) list.push(item);
       else if (untouched(list[at])) list[at] = item;
       else if (!untouched(item)) {
         const copy = { ...item, id: uid() };
         // A chord keeps its name, because the name is what says which chord it is.
-        if ('title' in copy) copy.title = `${copy.title || 'Untitled'} (moved)`;
-        else if (!Array.isArray(copy.frets)) copy.name = `${copy.name || 'Untitled'} (moved)`;
+        if ('title' in copy) copy.title = `${copy.title || 'Untitled'} (${tag})`;
+        else if (!Array.isArray(copy.frets)) copy.name = `${copy.name || 'Untitled'} (${tag})`;
         const copyKey = contentKey(copy);
         // Moving the same songs twice should not add a second copy.
         if (here.has(copyKey)) copy.id = here.get(copyKey);
@@ -3509,7 +3549,7 @@
         if (openId && songs.some((s) => s.id === openId)) currentId = openId;
         if (!current() && songs.length) currentId = songs[0].id;
         persist();
-        localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
+        saveLibrary();
         renderAll();
         setTimeout(() => toast(`Moved ${incoming.length} songs here. Use this window from now on.`), 300);
       };
@@ -5269,8 +5309,8 @@
         h('span', { class: 'tool-label-dark' }, 'change every'),
         seg([[2, '2 beats'], [4, '1 bar'], [8, '2 bars']], cfg.every, 'every', (v) => { cfg.every = v; saveCfg(); restartIfRunning(); }),
         h('span', { class: 'speed-group' },
-          h('button', { class: 'btn small', type: 'button', onclick: () => nudge(-5) }, '−'), bpmIn, h('span', { class: 'tool-label' }, 'bpm'),
-          h('button', { class: 'btn small', type: 'button', onclick: () => nudge(5) }, '+')),
+          h('button', { class: 'btn small', type: 'button', title: 'Slower', onclick: () => nudge(-5) }, '−'), bpmIn, h('span', { class: 'tool-label' }, 'bpm'),
+          h('button', { class: 'btn small', type: 'button', title: 'Faster', onclick: () => nudge(5) }, '+')),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.random, onchange: (e) => { cfg.random = e.target.checked; saveCfg(); } }), ' random order'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.click, onchange: (e) => { cfg.click = e.target.checked; saveCfg(); } }), ' click'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.strum, onchange: (e) => { cfg.strum = e.target.checked; saveCfg(); } }), ' strum chord')),
@@ -6594,8 +6634,15 @@
     window.addEventListener('hashchange', receiveShared); // a shared link opened in this same tab
     window.addEventListener('resize', closePopover);
     // Another tab saved. A tab restored from the back/forward cache missed those events.
-    window.addEventListener('storage', (e) => { if (e.key === STORE_KEY) pullSongs(); });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) pullSongs(); });
+    window.addEventListener('storage', (e) => {
+      if (e.key === STORE_KEY) pullSongs();
+      if (e.key === LIBRARY_KEY) pullLibrary();
+      if (e.key === PREFS_KEY && e.newValue) {
+        // Without this, the next setting changed here would put the other tab's settings back.
+        try { Object.assign(prefs, JSON.parse(e.newValue)); } catch (err) { /* ignore */ }
+      }
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { pullSongs(); pullLibrary(); } });
     receiveTransfer();
     if (!Community.enabled) $('#tabs [data-tab="community"]').remove();
     renderTabs();

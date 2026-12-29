@@ -32,7 +32,7 @@ const test = base.test.extend({
     if (server.listening) await stop();
   },
   context: async ({ context }, use) => {
-    // Google Fonts, YouTube and Spotify can't slow a test down or change its result.
+    // MusicBrainz, YouTube and Spotify can't slow a test down or change its result.
     await context.route(/^https:/, (route) => route.abort());
     // Skip the welcome tour, which would cover the page.
     await context.addInitScript(() => {

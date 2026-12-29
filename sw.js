@@ -1,12 +1,12 @@
 /* Six String Notebook — service worker: lets the app open offline and install as an app.
    App files: network first (so updates show up), cached copy when offline.
-   Google Fonts: cached copy first, refreshed in the background.
    Your songs are not stored here; they live in the browser's localStorage. */
-const CACHE = 'ssn-v5';
+const CACHE = 'ssn-v6';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'chords.js', 'starter-songs.js', 'artists.js', 'chart-songs.js', 'manifest.webmanifest',
   'icons/logo.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'icons/apple-touch-icon.png',
   'share.js', 'community-config.js', 'community.js',
+  'fonts/fonts.css', 'fonts/caveat.woff2', 'fonts/kalam-400.woff2', 'fonts/kalam-700.woff2', 'fonts/permanent-marker.woff2', 'fonts/special-elite.woff2',
 ];
 
 self.addEventListener('install', (e) => {
@@ -35,10 +35,5 @@ self.addEventListener('fetch', (e) => {
         return res;
       })
       .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html'))));
-  } else if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
-    e.respondWith(caches.open(CACHE).then((c) => c.match(req).then((hit) => {
-      const fresh = fetch(req).then((res) => { if (res.ok || res.type === 'opaque') c.put(req, res.clone()); return res; }).catch(() => hit);
-      return hit || fresh;
-    })));
   }
 });

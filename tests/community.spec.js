@@ -62,3 +62,24 @@ test('voting asks a visitor to sign in, and a broken database is explained', asy
   await expect(page.locator('.versions')).toContainText('could not do that');
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 });
+
+test('a song\'s versions that fail or never come can be asked for again', async ({ page, server }) => {
+  const answer = { status: 500, body: {} };
+  await page.clock.install();
+  await openWithCommunity(page, server, answer);
+  await songRow(page, 'Jolene').click();
+  await page.getByRole('button', { name: "See players' versions" }).click();
+  const box = page.getByRole('dialog');
+  await expect(box).toContainText('could not do that');
+
+  await page.route('https://community.test/**', () => {}); // no answer at all
+  await box.getByRole('button', { name: 'Try again' }).click();
+  await expect(box).toContainText('Loading');
+  await page.clock.runFor(21000);
+  await expect(box).toContainText("Can't reach the Community");
+
+  await page.unroute('https://community.test/**');
+  await page.route('https://community.test/**', (route) => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, contentType: 'application/json', body: JSON.stringify([version]) }));
+  await box.getByRole('button', { name: 'Try again' }).click();
+  await expect(box.locator('.version')).toContainText('Porch Song');
+});

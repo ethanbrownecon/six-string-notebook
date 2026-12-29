@@ -18,9 +18,8 @@ test('the app opens offline with your songs, and still saves', async ({ app, ser
   await app.getByRole('button', { name: 'Edit', exact: true }).click();
   await app.locator('.notes').fill('Written on the train');
 
-  await app.reload();
-  await songRow(app, 'Porch Song').click();
-  await expect(app.getByText('Written on the train')).toBeVisible();
+  await app.reload(); // opens the same song again
+  await expect(app.locator('.notes')).toHaveValue('Written on the train');
 });
 
 test('sheet music opened once online also opens and can play offline', async ({ app, server }) => {

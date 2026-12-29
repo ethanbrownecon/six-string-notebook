@@ -47,7 +47,8 @@ There's no account and nothing to sign up for. Your songs are saved on your own 
 - Back up to a file and restore it, on this computer or another one.
 - **Share a song.** Press **Share** on any song to copy a link or download a small file. Whoever opens it sees the song first, then picks whether to add it. The song travels inside the link, so nothing is uploaded. Lyrics go along only with songs marked as your own.
 - **Community** (when the copy of the app has one set up). Publish your chords for a song, find other players' versions, and vote for the ones that work. Only chords are published: no lyrics, tabs, notes or links. Songs are uploaded only when you press **Publish**.
-- Works offline once it's loaded, and installs like an app.
+- **Undo.** Deleted a song, section, link or progression by mistake? Press **Undo** in the message that appears.
+- Works offline once it's loaded, installs like an app, and fits phones and tablets.
 
 ## A quick tour
 
@@ -103,9 +104,22 @@ Open the **Guitar part** menu above the chords and choose **+ Add a part**. A **
 
 ### 7. Keep your songs safe
 
-Open **⚙ Settings** at the bottom of the sidebar to download a backup, restore one, set the volume, or install the app.
+Open **Settings** at the bottom of the sidebar to download a backup, restore one, set the volume, or install the app.
 
 ![Settings](docs/screenshots/settings.png)
+
+### Keyboard shortcuts
+
+| Key | What it does |
+| --- | --- |
+| `/` | Search your songs |
+| `n` | Add a song |
+| `e` | Switch a song between Sheet and Edit |
+| `m` | Start or stop the metronome |
+| `?` | Show the shortcuts |
+| `Esc` | Close a window or menu |
+
+Every page and song has its own address, so the browser's Back button works, a reload stays where you were, and you can bookmark a song. These addresses only work in your own browser; to send a song to someone, use **Share**.
 
 ## Install it as an app
 
@@ -136,7 +150,7 @@ You can also just open `index.html` in a browser. Everything works except YouTub
 
 Your songs, chords and settings live in your browser's local storage on your device. Your songs are never uploaded, and there's no tracking or analytics.
 
-Each browser keeps its own copy, so songs you add in Chrome won't show up in Safari. Tabs in the same browser share one copy: you can have the app open in several at once, and song changes made in one show up in the others. Use **Settings → Download backup** to keep a copy or to move your songs somewhere else, and **Restore from file** to load them back. The app also asks the browser to protect its storage from automatic clean-up.
+Each browser keeps its own copy, so songs you add in Chrome won't show up in Safari. Tabs in the same browser share one copy: you can have the app open in several at once, and changes made in one show up in the others. Use **Settings → Download backup** to keep a copy or to move your songs somewhere else, and **Restore from file** to load them back. **Add to mine** keeps both versions of a song that changed since the backup. The app also asks the browser to protect its storage from automatic clean-up.
 
 The one exception is the Community: songs you press **Publish** on are stored in its online database, without lyrics, tabs, notes or links.
 
@@ -164,7 +178,7 @@ The 15 preset songs are a starting point, not transcriptions. Their chord charts
 
 ## How it's built
 
-Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is made live with the Web Audio API: a plucked-string model for chords and notes, and a click for the metronome. The tuner uses the YIN pitch-detection method. Fonts come from Google Fonts: Permanent Marker, Caveat, Kalam and Special Elite. Sheet music is drawn and played by [alphaTab](https://alphatab.net), which is included in `vendor/alphatab/` and loads only when you open a sheet music part.
+Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is made live with the Web Audio API: a plucked-string model for chords and notes, and a click for the metronome. The tuner uses the YIN pitch-detection method. The fonts are Permanent Marker, Caveat, Kalam and Special Elite, kept in `fonts/`. Sheet music is drawn and played by [alphaTab](https://alphatab.net), which is included in `vendor/alphatab/` and loads only when you open a sheet music part.
 
 | File | What it holds |
 | --- | --- |
@@ -179,6 +193,7 @@ Plain HTML, CSS and JavaScript, with no framework and no build step. Sound is ma
 | `tools/build-chart-songs.js` | Builds `chart-songs.js`; the app doesn't need it |
 | `artists.js` | Artist, album and song lookup (MusicBrainz and ListenBrainz) |
 | `styles.css` | The notebook look |
+| `fonts/` | The four typefaces and their licenses |
 | `sw.js`, `manifest.webmanifest` | Offline support and app install |
 | `tests/`, `package.json`, `playwright.config.js` | Browser tests; not part of the app |
 | `vendor/alphatab/` | alphaTab, its music font and its soundfont, for sheet music |
@@ -189,7 +204,7 @@ Ideas, bug reports and pull requests are welcome. Open an issue to say what you'
 
 ### Running the tests
 
-Browser tests in `tests/` cover saving, backup and restore, and offline use. They need [Node.js](https://nodejs.org), which the app itself doesn't. Set them up once:
+Browser tests in `tests/` cover saving, backup and restore, sharing, the Community, moving around the app, the phone layout and offline use. They need [Node.js](https://nodejs.org), which the app itself doesn't. Set them up once:
 
 ```
 npm install
@@ -210,4 +225,5 @@ Included third-party files keep their own licenses:
 
 - [alphaTab](https://github.com/CoderLine/alphaTab) 1.9.0, under the [Mozilla Public License 2.0](vendor/alphatab/LICENSE).
 - [Bravura](https://github.com/steinbergmedia/bravura) music font, under the [SIL Open Font License 1.1](vendor/alphatab/font/Bravura-OFL.txt).
+- Caveat and Kalam fonts, under the SIL Open Font License 1.1, and Permanent Marker and Special Elite, under the Apache License 2.0. Their license files are in [`fonts/`](fonts).
 - Sonivox soundfont, under the [Apache License 2.0](vendor/alphatab/soundfont/LICENSE).

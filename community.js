@@ -18,13 +18,18 @@ const Community = (function () {
     if (token) headers.Authorization = 'Bearer ' + token;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (prefer) headers.Prefer = prefer;
-    let res;
+    let res, text;
+    // A connection that hangs is given up on, so nobody looks at "Loading…" forever.
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 20000);
     try {
-      res = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      res = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: stop.signal });
+      text = await res.text();
     } catch (e) {
       throw new Error("Can't reach the Community. Check your connection and try again.");
+    } finally {
+      clearTimeout(timer);
     }
-    const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch (e) { /* an error page, not data */ }
     if (!res.ok) {

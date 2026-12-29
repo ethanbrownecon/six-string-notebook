@@ -463,9 +463,7 @@
       const el = document.activeElement;
       const typing = document.hasFocus() && main.contains(el) && el.matches('input, textarea, select');
       if (typing || $('#modal-root').firstChild) { refreshSoon(); return; }
-      const y = main.scrollTop;
-      renderMain();
-      main.scrollTop = y;
+      renderInPlace();
     }, 400);
   }
 
@@ -985,17 +983,32 @@
     el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
   }
 
+  let focusBeforeModal = null;
+
   function openModal(title, body, footer) {
+    const from = $('#modal-root').firstChild ? focusBeforeModal : document.activeElement;
     closeModal();
+    focusBeforeModal = from;
     const backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      h('div', { class: 'modal', role: 'dialog', tabindex: -1, 'aria-modal': 'true', 'aria-label': title },
         h('div', { class: 'modal-head' },
           h('h2', null, title),
           h('button', { class: 'icon-btn', type: 'button', title: 'Close', onclick: closeModal }, '✕')),
         body,
         h('div', { class: 'modal-foot' }, footer)));
     backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) closeModal(); });
+    // Tab stays inside the window until it closes.
+    backdrop.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const stops = [...backdrop.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex="0"]')].filter((el) => !el.disabled && el.offsetParent);
+      const first = stops[0], last = stops[stops.length - 1];
+      if (e.shiftKey ? [first, backdrop.firstChild].includes(document.activeElement) : document.activeElement === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    });
     $('#modal-root').append(backdrop);
+    backdrop.firstChild.focus({ preventScroll: true });
   }
 
   // Called when a modal is dismissed without a choice (✕, Escape, click outside).
@@ -1004,7 +1017,16 @@
   function closeModal() {
     const dismiss = modalOnDismiss;
     modalOnDismiss = null;
-    $('#modal-root').innerHTML = '';
+    if ($('#modal-root').firstChild) {
+      $('#modal-root').innerHTML = '';
+      const back = focusBeforeModal;
+      focusBeforeModal = null;
+      // A moment later: the Enter that closed the window must not also press the button behind it.
+      setTimeout(() => {
+        const free = !document.activeElement || document.activeElement === document.body;
+        if (free && back && back.isConnected && !$('#modal-root').firstChild) back.focus({ preventScroll: true });
+      }, 0);
+    }
     if (dismiss) dismiss();
   }
 
@@ -1040,6 +1062,9 @@
     const genre = $('#filter-genre').value.toLowerCase();
     const guitar = $('#filter-guitar').value;
     const status = $('#filter-status').value;
+    const on = [artist, genre, guitar, status].filter(Boolean).length;
+    $('#filters-count').textContent = String(on);
+    $('#filters-count').hidden = !on;
     const list = songs
       .filter((s) => !q || `${s.title} ${s.artist} ${s.album} ${s.genre}`.toLowerCase().includes(q))
       .filter((s) => !artist || s.artist.trim().toLowerCase() === artist)
@@ -1067,7 +1092,9 @@
     const { list, filtering } = filteredSongs();
     $('#song-count').textContent = filtering ? `${list.length} of ${songs.length} songs` : `${songs.length} songs`;
     if (!list.length) {
-      ul.append(h('li', { class: 'song-empty' }, filtering ? 'No matches' : 'No songs yet'));
+      ul.append(h('li', { class: 'song-empty' }, filtering
+        ? ['No songs match. ', h('button', { class: 'link-btn', type: 'button', onclick: () => { clearFilters(); onFilter(); $('#search').focus(); } }, 'Clear search')]
+        : 'No songs yet'));
       return;
     }
     const item = (s) => h('li', null,
@@ -1105,12 +1132,92 @@
 
   function renderTabs() {
     const on = tab === 'allsongs' ? 'songs' : tab;
-    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === on));
+    document.querySelectorAll('#tabs button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === on);
+      if (b.dataset.tab === on) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    $('#settings-btn').classList.toggle('active', on === 'settings');
+  }
+
+  // ---------- address and history ----------
+  // Every page and song has an address (#/chords, #/song/abc), so Back, reload and bookmarks work.
+  function pageAddress() {
+    if (tab === 'songs' && current()) return `#/song/${encodeURIComponent(currentId)}${view === 'edit' ? '/edit' : ''}`;
+    if (tab === 'home') return '';
+    return '#/' + (tab === 'allsongs' ? 'songs' : tab);
+  }
+
+  const songInAddress = (hash) => {
+    const m = /^#\/song\/([^/]+)(\/edit)?$/.exec(hash);
+    if (!m) return null;
+    try { return { id: decodeURIComponent(m[1]), edit: !!m[2] }; } catch (e) { return null; }
+  };
+
+  /** Points the app at the page an address names. An unknown one is Home; a deleted song is Songs. */
+  function readAddress(hash) {
+    const at = songInAddress(hash);
+    if (at) {
+      if (!songs.some((s) => s.id === at.id)) { tab = 'allsongs'; return; }
+      if (currentId !== at.id) sheetShift = 0;
+      currentId = at.id;
+      tab = 'songs';
+      view = at.edit ? 'edit' : 'sheet';
+      return;
+    }
+    const name = hash.slice(2);
+    if (name === 'songs') tab = 'allsongs';
+    else if (hash.startsWith('#/') && name !== 'allsongs' && Object.hasOwn(TAB_TITLES, name) && (name !== 'community' || Community.enabled)) tab = name;
+    else tab = 'home';
+  }
+
+  let started = false; // the first page is already in the history
+  /** Puts the page on screen in the address bar and the window title. y: how far the last page was scrolled. */
+  function writeAddress(y) {
+    const song = tab === 'songs' ? current() : null;
+    const name = song ? song.title || 'Untitled' : TAB_TITLES[tab];
+    document.title = tab === 'home' ? APP_NAME : `${name} · ${APP_NAME}`;
+    $('#page-title').textContent = tab === 'home' ? APP_NAME : name;
+    const now = location.hash;
+    const want = pageAddress();
+    if (now === want || /^#(song|transfer)=/.test(now)) return;
+    const was = songInAddress(now);
+    // Sheet and Edit are one page, and Back should not lead to a deleted song.
+    const replace = !started || (was && (!songs.some((s) => s.id === was.id) || (song && was.id === song.id)));
+    try {
+      if (!replace) history.replaceState({ y }, '');
+      history[replace ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + want);
+    } catch (e) { /* some browsers refuse this for a page opened from a file */ }
+  }
+
+  /** Back, Forward, or an address typed by hand. */
+  function followAddress(e) {
+    if (/^#song=/.test(location.hash)) { receiveShared(); return; }
+    closeModal();
+    showMenu(false);
+    readAddress(location.hash);
+    renderTabs();
+    renderAll();
+    $('#main').scrollTop = (e.state && e.state.y) || 0;
+  }
+
+  // ---------- menu on small screens ----------
+  const smallScreen = window.matchMedia('(max-width: 860px)');
+
+  function showMenu(open) {
+    const app = $('.app');
+    if (app.classList.contains('menu-open') === open) return;
+    app.classList.toggle('menu-open', open);
+    $('#menu-btn').setAttribute('aria-expanded', String(open));
+    $('#main').inert = open;
+    if (open) ($('#tabs .active') || $('#brand')).focus({ preventScroll: true });
+    else if ($('#sidebar').contains(document.activeElement)) $('#menu-btn').focus();
   }
 
   function setTab(t) {
     tab = t;
     closeModal();
+    showMenu(false);
     renderTabs();
     renderMain();
     $('#main').scrollTop = 0;
@@ -1118,6 +1225,14 @@
 
   /** How songs open: the sheet (default) or the editor, from Settings. */
   const openView = () => (prefs.openView === 'edit' ? 'edit' : 'sheet');
+
+  /** Draws the page again without moving it. */
+  function renderInPlace() {
+    const main = $('#main');
+    const y = main.scrollTop;
+    renderMain();
+    main.scrollTop = y;
+  }
 
   function openSong(id) {
     view = openView();
@@ -1132,6 +1247,7 @@
     stopPattern();
     destroyNotation();
     const main = $('#main');
+    writeAddress(main.scrollTop);
     main.innerHTML = '';
     $('#tuning-names').replaceChildren(...[...TUNINGS.map((t) => t.name), ...library.tunings.map((t) => t.name)].map((n) => h('option', { value: n })));
     if (tab !== 'songs') {
@@ -1165,15 +1281,31 @@
     const seg = (v, label) =>
       h('button', { type: 'button', class: view === v ? 'active' : '', onclick: () => { view = v; renderMain(); } }, label);
     return h('div', { class: 'toolbar' },
-      h('button', { class: 'btn small dark back-btn', type: 'button', title: 'All songs', onclick: () => setTab('allsongs') }, '← Songs'),
+      h('button', { class: 'btn small dark back-btn', type: 'button', title: 'All songs', 'aria-label': 'All songs', onclick: () => setTab('allsongs') }, '← ', h('span', { class: 'back-word' }, 'Songs')),
       h('div', { class: 'seg' }, seg('edit', 'Edit'), seg('sheet', 'Sheet')),
       metronomeWidget(song),
       view === 'sheet' ? transposeBar(song) : null,
       h('span', { class: 'spacer' }),
       h('span', { id: 'save-status', class: 'tool-label' }),
-      h('button', { class: 'btn small dark', type: 'button', title: 'Send this song to someone', onclick: () => shareSong(song) }, 'Share'),
-      h('button', { class: 'btn small dark', type: 'button', onclick: printSheet }, 'Print'),
-      h('button', { class: 'btn small dark danger', type: 'button', onclick: () => deleteSong(song) }, 'Delete song'));
+      songActions(song));
+  }
+
+  /** Share, Print and Delete: a row of buttons, or on small screens a ⋯ menu. */
+  function songActions(song) {
+    const act = (fn) => () => { open(false); fn(); };
+    const more = h('button', { class: 'btn small dark song-more', type: 'button', title: 'More', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: () => open(!box.classList.contains('open')) }, '⋯');
+    const box = h('div', { class: 'song-actions' }, more, h('div', { class: 'song-menu' },
+      h('button', { class: 'btn small dark', type: 'button', title: 'Send this song to someone', onclick: act(() => shareSong(song)) }, 'Share'),
+      h('button', { class: 'btn small dark', type: 'button', onclick: act(printSheet) }, 'Print'),
+      h('button', { class: 'btn small dark danger', type: 'button', onclick: act(() => deleteSong(song)) }, 'Delete song')));
+    const outside = (e) => { if (!box.contains(e.target)) open(false); };
+    function open(on) {
+      box.classList.toggle('open', on);
+      more.setAttribute('aria-expanded', String(on));
+      document[on ? 'addEventListener' : 'removeEventListener']('pointerdown', outside);
+    }
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('open')) { open(false); more.focus(); } });
+    return box;
   }
 
   function boxLabel(text, color) {
@@ -1319,7 +1451,7 @@
     const meta = h('div', { class: 'info-meta' },
       h('span', { class: 'info-k' }, 'guitar'),
       editable
-        ? h('select', { class: 'info-select', value: song.instrument, onchange: (e) => { song.instrument = e.target.value; save(); renderSongList(); renderTonesCard(song); } }, h('option', { value: '' }, '—'), Object.entries(GUITAR_TYPES).map(([v, label]) => h('option', { value: v }, label)))
+        ? h('select', { class: 'info-select', 'aria-label': 'Guitar', value: song.instrument, onchange: (e) => { song.instrument = e.target.value; save(); renderSongList(); renderTonesCard(song); } }, h('option', { value: '' }, '—'), Object.entries(GUITAR_TYPES).map(([v, label]) => h('option', { value: v }, label)))
         : h('b', null, GUITAR_TYPES[song.instrument] || '—'),
       h('span', { class: 'info-k' }, 'genre'),
       editable
@@ -1464,11 +1596,13 @@
     const users = song.sections.filter((s) => s.patternId === p.id);
     askConfirm({ need: users.length > 0, title: 'Delete pattern?', message: `"${p.name || 'This pattern'}" is used by ${users.length} section(s). Delete it anyway?` }, () => {
       if (player.patternId === p.id) stopPattern();
+      const at = song.patterns.indexOf(p);
       song.patterns = song.patterns.filter((x) => x !== p);
       users.forEach((s) => (s.patternId = ''));
       save();
       renderPatternsCard(song);
       refreshPatternSelects(song);
+      offerUndo('the pattern', () => song.patterns, p, at, () => { users.forEach((s) => { s.patternId = s.patternId || p.id; }); songChanged(song); });
     });
   }
 
@@ -1580,7 +1714,7 @@
     save();
     renderSectionsCard(song);
     const ta = document.querySelector(`.section[data-sid="${s.id}"] .progression`);
-    if (ta) { ta.focus(); ta.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    if (ta) { ta.focus(); ta.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' }); }
   }
 
   function moveSection(song, idx, d) {
@@ -1606,6 +1740,7 @@
       save();
       renderSectionsCard(song);
       scheduleChordsRefresh(song);
+      offerUndo('the section', () => song.sections, s, i, () => songChanged(song));
     });
   }
 
@@ -1679,12 +1814,17 @@
   }
 
   function transposeBar(song) {
-    const set = (v) => { sheetShift = Math.max(-11, Math.min(11, v)); renderMain(); };
+    const set = (v, title) => {
+      sheetShift = Math.max(-11, Math.min(11, v));
+      renderInPlace();
+      const again = document.querySelector(`.transpose [title="${title}"]`);
+      if (again) again.focus(); // so the key can be pressed again
+    };
     const key = song.key ? shiftedKey(song, sheetShift) : '';
     return h('div', { class: 'seg transpose', title: 'Show the song in another key' },
-      h('button', { type: 'button', title: 'Down a half step', onclick: () => set(sheetShift - 1) }, '−'),
+      h('button', { type: 'button', title: 'Down a half step', onclick: (e) => set(sheetShift - 1, e.currentTarget.title) }, '−'),
       h('span', { class: 'transpose-label' }, sheetShift ? `${sheetShift > 0 ? '+' : ''}${sheetShift}${key ? ' · ' + key : ''}` : 'Transpose'),
-      h('button', { type: 'button', title: 'Up a half step', onclick: () => set(sheetShift + 1) }, '+'));
+      h('button', { type: 'button', title: 'Up a half step', onclick: (e) => set(sheetShift + 1, e.currentTarget.title) }, '+'));
   }
 
   /** Banner on a transposed sheet: the capo alternative and a way to keep the new key. */
@@ -1696,7 +1836,7 @@
       h('span', null, `Showing ${sheetShift > 0 ? 'up' : 'down'} ${Math.abs(sheetShift)} half step${Math.abs(sheetShift) > 1 ? 's' : ''}${was}.`,
         c != null && c !== (song.capo || 0) ? ` Same sound: the original shapes with ${c ? 'capo ' + c : 'no capo'}.` : ''),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'btn small', type: 'button', onclick: () => { sheetShift = 0; renderMain(); } }, 'Reset'),
+      h('button', { class: 'btn small', type: 'button', onclick: () => { sheetShift = 0; renderInPlace(); } }, 'Reset'),
       h('button', { class: 'btn small primary', type: 'button', onclick: () => saveTransposed(song) }, 'Save in this key'));
   }
 
@@ -1749,6 +1889,9 @@
   }
 
   // ---------- sheet view ----------
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const scrollToEl = (el) => { if (el) el.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : 'smooth' }); };
+
   function renderSheet(song) {
     const cur = currentTrack(song);
     const shift = sheetShift;
@@ -1769,7 +1912,9 @@
       transposeNote(song),
       versionsButton(song),
       song.sections.length
-        ? h('div', { class: 'structure' }, song.sections.map((s, i) => [i ? h('span', { class: 'arrow' }, '→') : null, h('span', { class: 'structure-item' }, (s.name || 'Section') + (s.repeat > 1 ? ` ×${s.repeat}` : ''))]))
+        ? h('div', { class: 'structure' }, song.sections.map((s, i) => [i ? h('span', { class: 'arrow' }, '→') : null, cur
+            ? h('span', { class: 'structure-item' }, (s.name || 'Section') + (s.repeat > 1 ? ` ×${s.repeat}` : ''))
+            : h('button', { class: 'structure-item', type: 'button', title: 'Jump to this section', onclick: () => scrollToEl(document.querySelector(`.sheet-section[data-sid="${s.id}"]`)) }, (s.name || 'Section') + (s.repeat > 1 ? ` ×${s.repeat}` : ''))]))
         : null,
       song.links.length && songKind(song) !== 'mine'
         ? h('section', { class: 'block' }, boxLabel('Listen & Learn', 'red'), h('div', { class: 'link-list' }, song.links.map((l) => linkCard(song, l, false))))
@@ -1811,6 +1956,9 @@
     if (id !== currentId) sheetShift = 0;
     stopPattern();
     closeModal();
+    showMenu(false);
+    prefs.recent = [id, ...(Array.isArray(prefs.recent) ? prefs.recent : []).filter((x) => x !== id)].slice(0, 12);
+    savePrefs();
     if (tab !== 'songs') {
       tab = 'songs';
       renderTabs();
@@ -2036,6 +2184,11 @@
       [h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: create }, 'Add song')]);
     modalOnDismiss = suggest.stop;
     setTimeout(() => title.focus(), 0);
+  }
+
+  function onFilter() {
+    renderSongList();
+    if (tab === 'allsongs') drawSongsTable();
   }
 
   function clearFilters() {
@@ -2381,16 +2534,19 @@
   }
 
   function deleteSong(song) {
-    askConfirm({ title: 'Delete song?', message: `Delete "${song.title || 'Untitled'}"? This cannot be undone.` }, () => {
+    askConfirm({ title: 'Delete song?', message: `Delete "${song.title || 'Untitled'}" from this browser?` }, () => {
       stopPattern();
       // Open the song next to it in the sidebar's order, in the same group when possible.
       const group = sortByTitle(songs.filter((s) => songKind(s) === songKind(song)));
       const at = group.indexOf(song);
       const next = group[at + 1] || group[at - 1] || sortByTitle(songs.filter((s) => s !== song))[0];
+      const place = songs.indexOf(song);
       songs = songs.filter((s) => s !== song);
       currentId = next ? next.id : null;
       persist();
       renderAll();
+      $('#main').scrollTop = 0;
+      offerUndo(`"${song.title || 'Untitled'}"`, () => songs, song, place, () => { persist(); openSong(song.id); });
     });
   }
 
@@ -2407,14 +2563,50 @@
     [...list].sort((a, b) => (a.title || 'Untitled').localeCompare(b.title || 'Untitled', undefined, { sensitivity: 'base' }));
   const isStarter = (s) => s.id.startsWith('starter-');
 
-  function toast(text) {
-    const t = h('div', { class: 'toast', role: 'status' }, text);
-    document.body.append(t);
+  /** A short message at the bottom. action: { label, run } adds a button and leaves it up longer. */
+  function toast(text, action) {
+    const box = $('#toasts');
+    const t = h('div', { class: 'toast' }, h('span', null, text),
+      action ? h('button', { class: 'toast-action', type: 'button', onclick: () => { hide(); action.run(); } }, action.label) : null);
+    while (box.children.length > 1) box.firstChild.remove();
+    box.append(t);
     requestAnimationFrame(() => t.classList.add('show'));
-    setTimeout(() => {
+    const hide = () => {
       t.classList.remove('show');
       setTimeout(() => t.remove(), 300);
-    }, 2200);
+    };
+    // Long messages need longer to read, and it waits while the pointer or keyboard is on it.
+    let timer;
+    const start = () => { timer = setTimeout(hide, action ? 8000 : Math.max(2600, text.length * 60)); };
+    for (const on of ['pointerenter', 'focusin']) t.addEventListener(on, () => clearTimeout(timer));
+    for (const off of ['pointerleave', 'focusout']) t.addEventListener(off, () => { clearTimeout(timer); start(); });
+    start();
+  }
+
+  /**
+   * Says that item was deleted, with a button that puts it back.
+   * getList returns the list it was in, at is its old place, and done saves and redraws.
+   */
+  function offerUndo(what, getList, item, at, done) {
+    toast(`Deleted ${what}.`, { label: 'Undo', run: () => {
+      const list = getList();
+      if (list.some((x) => x.id === item.id)) return;
+      list.splice(Math.max(0, Math.min(at, list.length)), 0, item);
+      done();
+    } });
+  }
+
+  /** After Undo inside a song: save it, and redraw it if it is still open. */
+  function songChanged(song) {
+    song.updated = Date.now();
+    persist();
+    if (tab === 'songs' && current() === song) renderInPlace();
+  }
+
+  /** After Undo in the library. */
+  function libraryChanged() {
+    saveLibrary();
+    if (tab !== 'songs') renderInPlace();
   }
 
   /** Buttons that open songs. items: [{ song, label }] */
@@ -2935,6 +3127,15 @@
     return null;
   }
 
+  function removeLink(song, link) {
+    const at = song.links.indexOf(link);
+    song.links = song.links.filter((x) => x !== link);
+    save();
+    if ($('#links-card')) renderLinksCard(song);
+    else renderInPlace();
+    offerUndo('the link', () => song.links, link, at, () => songChanged(song));
+  }
+
   function linkCard(song, link, editable) {
     const m = parseMedia(link.url);
     // A track or episode player is a short bar, so it gets its own full-width row.
@@ -2949,12 +3150,12 @@
         editable && m && m.kind === 'youtube' && song.links.filter((l) => (parseMedia(l.url) || {}).kind === 'youtube').length > 1
           ? h('button', {
               class: 'btn small ghost sync-pick' + (syncLink(song) === link ? ' active' : ''), type: 'button', title: 'Section start times follow this video',
-              onclick: () => { song.syncLinkId = link.id; save(); const main = $('#main'); const y = main.scrollTop; renderMain(); main.scrollTop = y; },
+              onclick: () => { song.syncLinkId = link.id; save(); renderInPlace(); },
             }, syncLink(song) === link ? '⏱ Section times' : '⏱ Use for section times')
           : null,
         m ? h('a', { class: 'link-open', href: m.href, target: '_blank', rel: 'noopener noreferrer', title: m.href }, 'open ↗') : null,
         iconBtn('✎', 'Edit link', false, () => editLink(song, link)),
-        editable ? iconBtn('✕', 'Remove link', false, () => { song.links = song.links.filter((x) => x !== link); save(); renderLinksCard(song); }) : null));
+        editable ? iconBtn('✕', 'Remove link', false, () => removeLink(song, link)) : null));
   }
 
   /** Change a link's name or address, or remove it. Works from the sheet and the editor. */
@@ -2975,7 +3176,7 @@
     for (const el of [label, url]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveIt(); });
     openModal('Edit link',
       h('div', { class: 'modal-body cover-form' }, h('label', null, 'Name', label), h('label', null, 'Link', url), msg),
-      [h('button', { class: 'btn danger', type: 'button', onclick: () => { song.links = song.links.filter((x) => x !== link); save(); closeModal(); redraw(); } }, 'Remove'),
+      [h('button', { class: 'btn danger', type: 'button', onclick: () => { closeModal(); removeLink(song, link); } }, 'Remove'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'),
         h('button', { class: 'btn primary', type: 'button', onclick: saveIt }, 'Save')]);
@@ -3172,7 +3373,7 @@
   function receiveShared() {
     const code = SongShare.codeIn(location.hash);
     if (!code) return;
-    history.replaceState(null, '', location.pathname + location.search);
+    history.replaceState(null, '', location.pathname + location.search + pageAddress());
     openShareCode(code);
   }
 
@@ -3738,6 +3939,8 @@
     appendAll(page,
       hubHead('Songs', null),
       h('div', { class: 'songs-bar' }, seg, h('span', { id: 'songs-count', class: 'hint' }), h('span', { class: 'spacer' }),
+        h('select', { class: 'btn small sort-pick', 'aria-label': 'Sort songs', value: songsSort().by, onchange: (e) => { prefs.songsSort = { by: e.target.value, dir: 1 }; savePrefs(); drawSongsTable(); } },
+          SONG_COLS.filter(([k]) => k !== 'parts').map(([k, label]) => h('option', { value: k }, label === 'Song' ? 'Sort: title' : `Sort: ${label.toLowerCase()}`))),
         h('button', { class: 'btn small ghost', type: 'button', title: 'Open a random song from this list', onclick: pickRandom }, 'Random song'),
         h('button', { class: 'btn small', type: 'button', title: "Add an artist's albums and songs", onclick: () => addArtist() }, '+ Add artist')),
       h('div', { id: 'artist-progress' }),
@@ -3749,7 +3952,8 @@
   function renderHome() {
     const mine = songs.filter((s) => songKind(s) === 'mine');
     const starters = songs.filter((s) => songKind(s) === 'library');
-    const recent = [...songs].sort((a, b) => b.updated - a.updated).slice(0, 4);
+    const recent = (Array.isArray(prefs.recent) ? prefs.recent : []).map((id) => songs.find((s) => s.id === id)).filter(Boolean).slice(0, 4);
+    const learning = songs.filter((s) => s.status === 'learning' && !recent.includes(s)).sort((a, b) => b.updated - a.updated);
     // Totals: everything each hub shows, not only what the user created.
     const tuningList = allTunings();
     const chordNames = new Set(allSongChords().map((c) => canonicalChord(c.name)));
@@ -3777,10 +3981,11 @@
         tile('scales', 'Scales', SCALES.length, 'teal'),
         tile('warmups', 'Warm-ups', WARMUPS.length + 1, 'orange')),
       recent.length ? h('section', { class: 'block' }, boxLabel('Recent', 'orange'), h('div', { class: 'song-cards' }, recent.map(songCard))) : null,
+      learning.length ? h('section', { class: 'block' }, boxLabel('Learning', 'orange'), limitedGrid('home-learning', 'song-cards', learning, songCard, 8)) : null,
       artists.length ? h('section', { class: 'block' }, boxLabel('Artists', 'teal'), limitedGrid('home-artists', 'song-cards', artists, artistCard, 8)) : null,
       h('section', { class: 'block' },
         boxLabel('My songs', 'purple'),
-        mine.length ? limitedGrid('home-mine', 'song-cards', sortByTitle(mine), songCard, 12) : h('p', { class: 'muted' }, 'Songs you write show up here.')),
+        mine.length ? limitedGrid('home-mine', 'song-cards', sortByTitle(mine), songCard, 12) : h('p', { class: 'muted' }, 'Songs you write show up here. ', h('button', { class: 'linkish', type: 'button', onclick: () => newSong('mine') }, 'Start one'))),
       starters.length
         ? h('section', { class: 'block' }, boxLabel('Song Library', 'red'),
             // Genre headings only help when genres hold several songs; otherwise one grid
@@ -3823,6 +4028,14 @@
     return h('div', { class: 'chord-wrap' }, tile, shape ? playButton(() => playFrets(shape.frets), `Hear ${name || 'chord'}`) : null);
   }
 
+  function removeBookChord(c) {
+    const at = library.chords.indexOf(c);
+    library.chords = library.chords.filter((x) => x !== c);
+    saveLibrary();
+    renderInPlace();
+    offerUndo(`${c.name || 'the chord'} from your Chord Book`, () => library.chords, c, at, libraryChanged);
+  }
+
   function editBookChord(c) {
     chordEditor({
       title: c ? c.name || 'Chord' : 'New chord',
@@ -3836,7 +4049,7 @@
         saveLibrary();
         renderMain();
       },
-      remove: c ? { label: 'Delete', run: () => { library.chords = library.chords.filter((x) => x !== c); saveLibrary(); renderMain(); } } : null,
+      remove: c ? { label: 'Delete', run: () => removeBookChord(c) } : null,
     });
   }
 
@@ -3870,7 +4083,7 @@
         title: e.saved ? 'Saved in your Chord Book. Click to unsave.' : 'Save this chord to your Chord Book',
         onclick: () => {
           if (e.saved) {
-            const drop = () => { library.chords = library.chords.filter((c) => c !== e.saved); saveLibrary(); renderMain(); };
+            const drop = () => removeBookChord(e.saved);
             // A saved chord no song uses would disappear completely, so ask first.
             askConfirm({ need: !e.songs.length, title: 'Unsave chord?', message: `${e.name} isn't in any song, so it will be removed from the Chord Book.`, ok: 'Remove' }, drop);
             return;
@@ -4043,7 +4256,7 @@
     prefs.progPlay = prefs.progPlay || {};
     const cfg = Object.assign({ bpm: 90, beats: 4, strum: 'pop', loop: true, click: true }, prefs.progPlay[p.id] || {});
     const save = () => { prefs.progPlay[p.id] = cfg; savePrefs(); };
-    const bpmIn = h('input', { class: 'speed-bpm', type: 'number', min: 30, max: 240, value: cfg.bpm, onchange: (e) => { cfg.bpm = Math.max(30, Math.min(240, num(e.target.value, 90))); e.target.value = cfg.bpm; save(); } });
+    const bpmIn = h('input', { class: 'speed-bpm', 'aria-label': 'Tempo', type: 'number', min: 30, max: 240, value: cfg.bpm, onchange: (e) => { cfg.bpm = Math.max(30, Math.min(240, num(e.target.value, 90))); e.target.value = cfg.bpm; save(); } });
     const setTo = (v) => { cfg.bpm = Math.max(30, Math.min(240, v)); bpmIn.value = cfg.bpm; save(); };
     return h('div', { class: 'speed-row compact prog-play' },
       h('button', { class: 'btn small play-scale', type: 'button', onclick: (e) => playProgression(p.text, barsHolder, e.currentTarget, cfg) }, '▶ Play'),
@@ -4053,7 +4266,7 @@
         h('button', { class: 'btn small', type: 'button', title: 'Faster', onclick: () => setTo(cfg.bpm + 5) }, '+')),
       h('select', { class: 'btn small scale-select', value: String(cfg.beats), title: 'Beats in each bar', onchange: (e) => { cfg.beats = +e.target.value; save(); } },
         [[4, '4 beats a bar'], [3, '3 beats a bar'], [2, '2 beats a bar']].map(([v, l]) => h('option', { value: String(v) }, l))),
-      h('select', { class: 'btn small scale-select', value: cfg.strum, onchange: (e) => { cfg.strum = e.target.value; save(); } },
+      h('select', { class: 'btn small scale-select', 'aria-label': 'Strum', value: cfg.strum, onchange: (e) => { cfg.strum = e.target.value; save(); } },
         PROG_STRUMS.map(([v, l]) => h('option', { value: v }, l))),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.loop, onchange: (e) => { cfg.loop = e.target.checked; save(); } }), ' loop'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.click, onchange: (e) => { cfg.click = e.target.checked; save(); } }), ' click'));
@@ -4070,7 +4283,7 @@
       used.replaceChildren(...progUsedIn(p));
     };
     const songSel = h('select', {
-      class: 'mini-select',
+      class: 'mini-select', 'aria-label': 'Add to a song',
       onchange: (e) => {
         const s = songs.find((x) => x.id === e.target.value);
         e.target.value = '';
@@ -4091,9 +4304,11 @@
         h('span', { class: 'spacer' }),
         iconBtn('✕', 'Delete progression', false, () => {
           askConfirm({ need: !!p.text.trim(), title: 'Delete progression?', message: `Delete "${p.name || 'this progression'}"?` }, () => {
+            const at = library.progressions.indexOf(p);
             library.progressions = library.progressions.filter((x) => x !== p);
             saveLibrary();
-            renderMain();
+            renderInPlace();
+            offerUndo('the progression', () => library.progressions, p, at, libraryChanged);
           });
         })),
       h('div', { class: 'section-body' },
@@ -4173,7 +4388,13 @@
         h('h3', null, t.name),
         t.songs.length ? h('span', { class: 'count-badge' }, `${t.songs.length} song${t.songs.length === 1 ? '' : 's'}`) : null,
         h('span', { class: 'spacer' }),
-        t.custom ? iconBtn('✕', 'Delete this tuning', false, () => { library.tunings = library.tunings.filter((x) => x !== t.custom); saveLibrary(); renderMain(); }) : null),
+        t.custom ? iconBtn('✕', 'Delete this tuning', false, () => {
+          const at = library.tunings.indexOf(t.custom);
+          library.tunings = library.tunings.filter((x) => x !== t.custom);
+          saveLibrary();
+          renderInPlace();
+          offerUndo(`the tuning "${t.name}"`, () => library.tunings, t.custom, at, libraryChanged);
+        }) : null),
       t.notes
         ? (() => {
             const pills = t.notes.map((p, i) => h('button', {
@@ -4368,7 +4589,7 @@
 
     const startBtn = h('button', { class: 'btn', type: 'button' }, '🎤 Start tuner');
     const sel = h('select', {
-      class: 'mini-select', value: chosen.id,
+      class: 'mini-select', 'aria-label': 'Tuning', value: chosen.id,
       onchange: (e) => { chosen = list.find((t) => t.id === e.target.value) || chosen; prefs.tunerTuning = chosen.id; savePrefs(); tuner.lock = -1; drawStrings(); },
     }, list.map((t) => h('option', { value: t.id }, `${t.name} (${t.notes.map((p) => PREFERRED_NAMES[p]).join(' ')})`)));
 
@@ -4656,7 +4877,7 @@
     });
     const modeSeg = h('div', { class: 'seg kind-pick' }, [['find', 'Find a note'], ['chord', 'Chord tones'], ['all', 'All notes']].map(([v, l]) =>
       h('button', { type: 'button', class: st.mode === v ? 'active library' : '', onclick: () => setTheory({ mode: v }) }, l)));
-    const tuningSel = h('select', { class: 'btn small scale-select', value: tuning.id, onchange: (e) => setTheory({ tuning: e.target.value }) },
+    const tuningSel = h('select', { class: 'btn small scale-select', 'aria-label': 'Tuning', value: tuning.id, onchange: (e) => setTheory({ tuning: e.target.value }) },
       tunings.map((t) => h('option', { value: t.id }, t.name)));
     const tips = {
       find: 'Pick notes to see every place they live. A note repeats 12 frets up, and its octave sits two strings up and two frets over.',
@@ -4673,7 +4894,7 @@
         ? h('div', { class: 'theory-controls' },
             notePicker((pc) => pc === st.root, (pc) => setTheory({ root: pc })),
             h('div', { class: 'speed-row compact' },
-              h('select', { class: 'btn small scale-select', value: type.id, onchange: (e) => setTheory({ type: e.target.value }) }, CHORD_TYPES.map((t) => h('option', { value: t.id }, t.label))),
+              h('select', { class: 'btn small scale-select', 'aria-label': 'Chord type', value: type.id, onchange: (e) => setTheory({ type: e.target.value }) }, CHORD_TYPES.map((t) => h('option', { value: t.id }, t.label))),
               h('div', { class: 'seg kind-pick small-seg' }, [['notes', 'Note names'], ['intervals', 'Intervals']].map(([v, l]) =>
                 h('button', { type: 'button', class: st.labels === v ? 'active library' : '', onclick: () => setTheory({ labels: v }) }, l))),
               h('span', { class: 'chord-tones' }, `${noteName(st.root, chordFlats)}${type.id}: ${type.steps.map((x) => noteName(st.root + x, chordFlats)).join(' · ')}`),
@@ -4854,7 +5075,7 @@
       pass(ctx.currentTime + 0.08);
     };
 
-    const sel = (value, options, onchange, cls = '') => h('select', { class: 'btn small scale-select ' + cls, value: String(value), onchange: (e) => onchange(e.target.value) },
+    const sel = (value, options, onchange, label) => h('select', { class: 'btn small scale-select', 'aria-label': label, value: String(value), onchange: (e) => onchange(e.target.value) },
       options.map(([v, label]) => h('option', { value: String(v) }, label)));
 
     const rootBtns = h('div', { class: 'root-picker' }, Array.from({ length: 12 }, (_, pc) =>
@@ -4865,7 +5086,7 @@
       h('label', { class: 'strum-label' }, 'tuning ', sel(tuning.id, tunings.map((t) => [t.id, t.name]), (v) => setScale({ tuning: v, pos: -1 }))),
       h('label', { class: 'strum-label' }, 'show ', sel(st.labels, [['notes', 'note names'], ['intervals', 'intervals (1 b3 5…)'], ['none', 'dots only']], (v) => setScale({ labels: v }))));
 
-    const bpmIn = h('input', { class: 'speed-bpm', type: 'number', min: 30, max: 240, value: speed.bpm, onchange: (e) => { speed.bpm = Math.max(30, Math.min(240, num(e.target.value, 80))); e.target.value = speed.bpm; saveSpeed(); } });
+    const bpmIn = h('input', { class: 'speed-bpm', 'aria-label': 'Tempo', type: 'number', min: 30, max: 240, value: speed.bpm, onchange: (e) => { speed.bpm = Math.max(30, Math.min(240, num(e.target.value, 80))); e.target.value = speed.bpm; saveSpeed(); } });
     const nudge = (d) => { speed.bpm = Math.max(30, Math.min(240, speed.bpm + d)); bpmIn.value = speed.bpm; saveSpeed(); };
     const playBtn = h('button', { class: 'btn play-scale', type: 'button', onclick: (e) => playScale(e.currentTarget) }, pos < 0 ? '▶ Play full scale' : '▶ Play this box');
     const speedRow = h('div', { class: 'speed-row' },
@@ -4876,7 +5097,7 @@
         h('button', { class: 'btn small', type: 'button', title: 'Faster', onclick: () => nudge(5) }, '+')),
       h('span', { class: 'speed-group presets' }, [['Slow', 60], ['Medium', 90], ['Fast', 120]].map(([label, v]) =>
         h('button', { class: 'btn small ghost', type: 'button', onclick: () => { speed.bpm = v; bpmIn.value = v; saveSpeed(); } }, label))),
-      sel(speed.per, [[1, '♩ quarter notes'], [2, '♫ eighth notes'], [3, '3 triplets'], [4, '♬ sixteenths']], (v) => { speed.per = +v; saveSpeed(); }),
+      sel(speed.per, [[1, '♩ quarter notes'], [2, '♫ eighth notes'], [3, '3 triplets'], [4, '♬ sixteenths']], (v) => { speed.per = +v; saveSpeed(); }, 'Note length'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: speed.loop, onchange: (e) => { speed.loop = e.target.checked; saveSpeed(); } }), ' loop'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: speed.click, onchange: (e) => { speed.click = e.target.checked; saveSpeed(); } }), ' click'));
 
@@ -5049,7 +5270,7 @@
 
   /** Tempo, note value, loop and click controls; save() is called after each change. */
   function speedControls(speed, save) {
-    const bpmIn = h('input', { class: 'speed-bpm', type: 'number', min: 30, max: 240, value: speed.bpm, onchange: (e) => { speed.bpm = Math.max(30, Math.min(240, num(e.target.value, 80))); e.target.value = speed.bpm; save(); } });
+    const bpmIn = h('input', { class: 'speed-bpm', 'aria-label': 'Tempo', type: 'number', min: 30, max: 240, value: speed.bpm, onchange: (e) => { speed.bpm = Math.max(30, Math.min(240, num(e.target.value, 80))); e.target.value = speed.bpm; save(); } });
     const setBpmTo = (v) => { speed.bpm = Math.max(30, Math.min(240, v)); bpmIn.value = speed.bpm; save(); };
     return h('div', { class: 'speed-row compact' },
       h('span', { class: 'speed-group' },
@@ -5058,7 +5279,7 @@
         h('button', { class: 'btn small', type: 'button', title: 'Faster', onclick: () => setBpmTo(speed.bpm + 5) }, '+')),
       h('span', { class: 'speed-group presets' }, [['Slow', 60], ['Medium', 90], ['Fast', 120]].map(([label, v]) =>
         h('button', { class: 'btn small ghost', type: 'button', onclick: () => setBpmTo(v) }, label))),
-      h('select', { class: 'btn small scale-select', value: String(speed.per), onchange: (e) => { speed.per = +e.target.value; save(); } },
+      h('select', { class: 'btn small scale-select', 'aria-label': 'Note length', value: String(speed.per), onchange: (e) => { speed.per = +e.target.value; save(); } },
         [[1, '♩ quarter notes'], [2, '♫ eighth notes'], [3, '3 triplets'], [4, '♬ sixteenths']].map(([v, l]) => h('option', { value: String(v) }, l))),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: speed.loop, onchange: (e) => { speed.loop = e.target.checked; save(); } }), ' loop'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: speed.click, onchange: (e) => { speed.click = e.target.checked; save(); } }), ' click'));
@@ -5084,7 +5305,7 @@
         h('span', { class: 'spacer' }),
         ex.movable
           ? h('label', { class: 'strum-label' }, 'start fret ',
-              h('select', { class: 'mini-select', value: String(st), onchange: (e) => { st = +e.target.value; starts[ex.id] = st; savePrefs(); draw(); } },
+              h('select', { class: 'mini-select', 'aria-label': 'Start fret', value: String(st), onchange: (e) => { st = +e.target.value; starts[ex.id] = st; savePrefs(); draw(); } },
                 Array.from({ length: 12 }, (_, i) => h('option', { value: String(i + 1) }, String(i + 1)))))
           : null),
       h('p', { class: 'warmup-tip' }, ex.tip),
@@ -5265,7 +5486,7 @@
         chordPickers.replaceChildren(
           seg([[2, '2 chords'], [3, '3'], [4, '4']], cfg.count, 'chords', (v) => { cfg.count = v; saveCfg(); drawPickers(); restartIfRunning(); }),
           ...active().map((c, i) =>
-            h('select', { class: 'btn small scale-select', value: c, onchange: (e) => { cfg.chords[i] = e.target.value; saveCfg(); restartIfRunning(); } },
+            h('select', { class: 'btn small scale-select', 'aria-label': `Chord ${i + 1}`, value: c, onchange: (e) => { cfg.chords[i] = e.target.value; saveCfg(); restartIfRunning(); } },
               CHANGE_CHORDS.map((n) => h('option', { value: n }, n)))));
         return;
       }
@@ -5287,7 +5508,7 @@
       }, c)), h('span', { class: 'dr-count' }, `${active().length} in play`));
     };
 
-    const bpmIn = h('input', { class: 'speed-bpm', type: 'number', min: 30, max: 200, value: cfg.bpm, onchange: (e) => { cfg.bpm = Math.max(30, Math.min(200, num(e.target.value, 60))); e.target.value = cfg.bpm; saveCfg(); } });
+    const bpmIn = h('input', { class: 'speed-bpm', 'aria-label': 'Tempo', type: 'number', min: 30, max: 200, value: cfg.bpm, onchange: (e) => { cfg.bpm = Math.max(30, Math.min(200, num(e.target.value, 60))); e.target.value = cfg.bpm; saveCfg(); } });
     const nudge = (d) => { cfg.bpm = Math.max(30, Math.min(200, cfg.bpm + d)); bpmIn.value = cfg.bpm; saveCfg(); };
     function seg(values, cur, label, onpick) { return segEl(values, cur, onpick); }
     const segEl = (values, cur, onpick) => h('div', { class: 'seg dr-seg' }, values.map(([v, text]) =>
@@ -5301,7 +5522,7 @@
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.shapes, onchange: (e) => { cfg.shapes = e.target.checked; saveCfg(); drawPic(); } }), ' show shapes')),
       h('div', { class: 'dr-row' },
         h('span', { class: 'tool-label-dark' }, 'chords'),
-        h('select', { class: 'btn small scale-select', value: cfg.mode, onchange: (e) => { cfg.mode = e.target.value; saveCfg(); drawPickers(); restartIfRunning(); } },
+        h('select', { class: 'btn small scale-select', 'aria-label': 'Which chords', value: cfg.mode, onchange: (e) => { cfg.mode = e.target.value; saveCfg(); drawPickers(); restartIfRunning(); } },
           h('option', { value: 'pick' }, 'Pick 2–4'),
           h('optgroup', { label: 'Banks' }, DRILL_BANKS.map((b) => h('option', { value: b.id }, b.name))))),
       h('div', { class: 'dr-row' }, chordPickers),
@@ -5817,7 +6038,7 @@
             pedalEl(normalizePedal({ ...d, knobs: d.knobs.map((label) => ({ label, v: 5 })) }), { small: true, onBody: () => designPedal(d, () => renderMain()) }),
             h('div', { class: 'shop-caption' },
               h('button', { class: 'linkish', type: 'button', onclick: () => designPedal(d, () => renderMain()) }, 'change'), ' · ',
-              h('button', { class: 'linkish', type: 'button', onclick: () => askConfirm({ title: 'Delete pedal?', message: `Delete "${d.name}" from My pedals? Boards that use it keep their copy.` }, () => { library.pedals = library.pedals.filter((x) => x !== d); saveLibrary(); renderMain(); }) }, 'delete')))))
+              h('button', { class: 'linkish', type: 'button', onclick: () => askConfirm({ title: 'Delete pedal?', message: `Delete "${d.name}" from My pedals? Boards that use it keep their copy.` }, () => { const at = library.pedals.indexOf(d); library.pedals = library.pedals.filter((x) => x !== d); saveLibrary(); renderInPlace(); offerUndo('the pedal', () => library.pedals, d, at, libraryChanged); }) }, 'delete')))))
         : h('p', { class: 'muted' }, 'Got a pedal that isn\'t in the shop? Design it here with its own knobs and color, then add it to any song.'));
   }
 
@@ -5875,12 +6096,14 @@
   function deleteTone(song, t) {
     const users = song.sections.filter((s) => s.toneId === t.id);
     askConfirm({ need: users.length > 0, title: 'Delete tone?', message: `"${t.name || 'This tone'}" is used by ${users.length} section(s). Delete it anyway?` }, () => {
+      const at = song.tones.indexOf(t);
       song.tones = song.tones.filter((x) => x !== t);
-      users.forEach((s) => (s.toneId = ''));
-      song.tracks.forEach((tr) => { if (tr.toneId === t.id) tr.toneId = ''; });
+      const using = [...users, ...song.tracks.filter((tr) => tr.toneId === t.id)];
+      using.forEach((x) => (x.toneId = ''));
       save();
       renderTonesCard(song);
       refreshToneSelects(song);
+      offerUndo('the tone', () => song.tones, t, at, () => { using.forEach((x) => { x.toneId = x.toneId || t.id; }); songChanged(song); });
     });
   }
 
@@ -5890,7 +6113,7 @@
     card.innerHTML = '';
     const kinds = song.instrument === 'both' || !song.instrument ? ['acoustic', 'electric'] : [defaultToneKind(song)];
     const addSel = h('select', {
-      class: 'btn small',
+      class: 'btn small', 'aria-label': 'Add a tone',
       onchange: (e) => {
         const [kind, i] = e.target.value.split(':');
         if (kind) addTone(song, kind, i === 'blank' ? null : TONE_PRESETS[kind][+i]);
@@ -6011,10 +6234,7 @@
   function switchTrack(song, id) {
     stopPattern();
     activeTrack.set(song.id, id);
-    const main = $('#main');
-    const y = main.scrollTop;
-    renderMain();
-    main.scrollTop = y;
+    renderInPlace();
   }
 
   const trackLabel = (t) => (t.name || 'Untitled part') + (t.kind === 'notation' ? ' · sheet music' : ' · tab');
@@ -6071,9 +6291,11 @@
   function deleteTrack(song, t) {
     const hasWork = t.kind === 'notation' ? !!(t.file || t.tex.trim() !== texTemplate(song).trim()) : t.parts.some((p) => p.tab.replace(/[eBGDAE|\-\s]/g, '') || p.notes.trim());
     askConfirm({ need: hasWork, title: 'Delete part?', message: `Delete the "${t.name || 'untitled'}" part?` }, () => {
+      const at = song.tracks.indexOf(t);
       song.tracks = song.tracks.filter((x) => x !== t);
       save();
       switchTrack(song, 'rhythm');
+      offerUndo('the part', () => song.tracks, t, at, () => { activeTrack.set(song.id, t.id); songChanged(song); });
     });
   }
 
@@ -6595,13 +6817,42 @@
     setTimeout(() => nextBtn.focus(), 0);
   }
 
+  // ---------- keyboard shortcuts ----------
+  const SHORTCUTS = [
+    ['/', 'Search your songs', () => openSearch()],
+    ['n', 'Add a song', () => newSong()],
+    ['e', 'Switch a song between Sheet and Edit', () => { if (tab === 'songs' && current()) { view = view === 'edit' ? 'sheet' : 'edit'; renderMain(); } }],
+    ['m', 'Start or stop the metronome', () => (metro.timer ? stopMetro() : startMetro())],
+    ['?', 'Show this list', () => showShortcuts()],
+  ];
+
+  function openSearch() {
+    if (smallScreen.matches) showMenu(true);
+    $('#search').focus();
+    $('#search').select();
+  }
+
+  function showShortcuts() {
+    openModal('Keyboard shortcuts',
+      h('dl', { class: 'modal-body shortcuts' }, [...SHORTCUTS, ['Esc', 'Close a window or menu']].map(([key, what]) => [h('dt', null, h('kbd', null, key)), h('dd', null, what)])),
+      [h('span', { class: 'spacer' }), h('button', { class: 'btn primary', type: 'button', onclick: closeModal }, 'Done')]);
+  }
+
+  function onShortcut(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat || $('#modal-root').firstChild) return;
+    if (e.target.closest && e.target.closest('input, textarea, select')) return;
+    const hit = SHORTCUTS.find(([key]) => key === e.key.toLowerCase());
+    if (!hit) return;
+    e.preventDefault();
+    hit[2]();
+  }
+
   // ---------- boot ----------
   function init() {
     load();
     if (loadProblem) setTimeout(() => toast(loadProblem), 500);
     $('#section-names').append(...SECTION_NAMES.map((n) => h('option', { value: n })));
     $('#key-names').append(...KEY_NAMES.flatMap((k) => [h('option', { value: k }), h('option', { value: k + 'm' })]));
-    const onFilter = () => { renderSongList(); if (tab === 'allsongs') drawSongsTable(); };
     $('#search').addEventListener('input', onFilter);
     $('#filter-artist').addEventListener('change', onFilter);
     $('#filter-genre').addEventListener('change', onFilter);
@@ -6625,8 +6876,23 @@
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (openPop) closePopover();
-      else closeModal();
+      else if ($('#modal-root').firstChild) closeModal();
+      else showMenu(false);
     });
+    document.addEventListener('keydown', onShortcut);
+    $('#menu-btn').addEventListener('click', () => showMenu(true));
+    $('#menu-backdrop').addEventListener('click', () => showMenu(false));
+    $('#top-search').addEventListener('click', openSearch);
+    $('#top-add').addEventListener('click', () => newSong());
+    $('#help-btn').addEventListener('click', showShortcuts);
+    $('#filters-btn').addEventListener('click', () => {
+      const box = $('#filters');
+      box.hidden = !box.hidden;
+      $('#filters-btn').setAttribute('aria-expanded', String(!box.hidden));
+    });
+    smallScreen.addEventListener('change', () => showMenu(false));
+    window.addEventListener('popstate', followAddress);
+    window.addEventListener('hashchange', () => { if (/^#song=/.test(location.hash)) receiveShared(); });
     document.addEventListener('mousedown', (e) => {
       if (openPop && !openPop.contains(e.target) && !openPop._owner.contains(e.target)) closePopover();
     });
@@ -6645,8 +6911,10 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { pullSongs(); pullLibrary(); } });
     receiveTransfer();
     if (!Community.enabled) $('#tabs [data-tab="community"]').remove();
+    readAddress(location.hash);
     renderTabs();
     renderAll();
+    started = true;
     // Not over an open question, such as the one about moved songs: closing it would answer it.
     if (!prefs.tourDone) setTimeout(() => { if (!$('.modal')) showTour(0); }, 400);
     // Ask the browser not to clear saved songs when space runs low.

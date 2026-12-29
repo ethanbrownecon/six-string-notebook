@@ -1,6 +1,6 @@
 const { test, expect, addSong, addChorus, chorusChords, songRow } = require('./app');
 
-const openSettings = (page) => page.getByRole('button', { name: '⚙ Settings' }).click();
+const openSettings = (page) => page.getByRole('button', { name: 'Settings', exact: true }).click();
 
 async function downloadBackup(page) {
   await openSettings(page);
